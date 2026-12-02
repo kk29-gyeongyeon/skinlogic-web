@@ -1714,11 +1714,11 @@ CONCERN_CRITERIA_MAP: Dict[str, Dict[str, Any]] = {
         "summary_guide": "모공 속 피지를 녹이는 BHA(살리실산)·PHA와 모공 탄력을 돕는 나이아신아마이드가 적정 농도로 배합되고, 피부 표면에 미세 상처를 내는 물리적 스크럽이나 무거운 오일이 없는 제품이 좋습니다."
     },
     "탄력/주름": {
-        "good_ings": ["레티놀", "펩타이드", "아데노신", "콜라겐", "세라마이드", "비타민E", "PDRN"],
+        "good_ings": ["레티놀", "바쿠치올", "펩타이드", "아데노신", "콜라겐", "세라마이드", "비타민E", "PDRN"],
         "avoid_ings": ["레티놀 사용 시 AHA/BHA 동시 도포", "건조함을 유발하는 알코올류"],
-        "prefer_keywords": ["탄력", "콜라겐", "레티놀", "펩타이드", "리프팅", "안티에이징", "흔적 리페어"],
+        "prefer_keywords": ["탄력", "콜라겐", "레티놀", "바쿠치올", "펩타이드", "리프팅", "안티에이징", "흔적 리페어"],
         "inner_nutrients": ["저분자 콜라겐", "코엔자임Q10", "비타민C"],
-        "summary_guide": "콜라겐 합성과 턴오버를 돕는 레티놀·펩타이드·아데노신·PDRN과 보습 장벽 성분이 함께 들어있고, 탄력 저하의 원인인 건조함을 유발하는 알코올이나 자극적인 각질산이 배제된 제품이 좋습니다."
+        "summary_guide": "콜라겐 합성과 턴오버를 돕는 레티놀·바쿠치올·펩타이드·아데노신·PDRN과 보습 장벽 성분이 함께 들어있고, 탄력 저하의 원인인 건조함을 유발하는 알코올이나 자극적인 각질산이 배제된 제품이 좋습니다."
     },
     "홍조/열감": {
         "good_ings": ["병풀추출물(시카)", "알란토인", "판테놀", "알로에", "아줄렌", "세라마이드"],
@@ -2022,7 +2022,10 @@ def normalize_ing_name(ing: str) -> str:
         return "BHA"
     if any(k in s.upper() for k in ["PHA", "글루코노락톤", "락토바이오닉"]):
         return "PHA"
-    if "레티놀" in s or "레티날" in s or "바쿠치올" in s:
+    # 바쿠치올은 레티놀의 자극·광독성을 피하기 위한 식물성 대체 성분이므로 레티놀과 분리 유지
+    if "바쿠치올" in s:
+        return "바쿠치올"
+    if "레티놀" in s or "레티날" in s:
         return "레티놀"
     if "비타민C" in s or "아스코빅" in s or "아스코빌" in s:
         return "비타민C"
@@ -2035,6 +2038,342 @@ def normalize_ing_name(ing: str) -> str:
     if "세라마이드" in s:
         return "세라마이드"
     return s
+
+
+# ==============================================================================
+# [3-1] 기피 성분 정밀 매핑(별칭 사전) & 전성분 함량 순서 위치 가중치 헬퍼
+# ==============================================================================
+# 지방알코올(보습·유화제)을 건조 유발 변성알코올/에탄올로 오탐하지 않기 위한 제외 목록
+SAFE_FATTY_ALCOHOL_PATTERNS = (
+    "세테아릴알코올", "세틸알코올", "스테아릴알코올", "베헤닐알코올",
+    "미리스틸알코올", "올레일알코올", "라우릴알코올", "아라키딜알코올",
+    "벤질알코올", "페네틸알코올", "판테닐", "바틸알코올", "폴리비닐알코올"
+)
+
+# 설명형 avoid 문구 -> 실제 전성분 표기 키워드 매핑 규칙
+AVOID_RULE_CATALOG: List[Dict[str, Any]] = [
+    {
+        "rule_key": "drying_alcohol",
+        "label": "건조 유발 알코올(에탄올)",
+        "guide_cues": ("알코올", "에탄올"),
+        "raw_tokens": ("변성알코올", "에탄올", "에칠알코올", "에틸알코올", "이소프로필알코올", "알코올디네이처"),
+        "std_ings": ()
+    },
+    {
+        "rule_key": "comedogenic_oil",
+        "label": "모공 막힘 유발 고점도 오일/버터",
+        "guide_cues": ("시어버터", "코코넛", "미네랄오일", "미리스테이트", "미리스틱", "바세린", "오일밤", "고점도 오일", "모공 막힘"),
+        "raw_tokens": (
+            "시어버터", "코코넛야자오일", "코코넛오일", "미네랄오일", "페트롤라툼",
+            "바세린", "이소프로필미리스테이트", "이소프로필팔미테이트", "미리스틱애씨드",
+            "라놀린", "코코아씨버터", "팜오일"
+        ),
+        "std_ings": ()
+    },
+    {
+        "rule_key": "harsh_surfactant",
+        "label": "강한 계면활성제(SLS/SLES·강알칼리)",
+        "guide_cues": ("설페이트", "SLS", "SLES", "강알칼리"),
+        "raw_tokens": (
+            "소듐라우릴설페이트", "소듐라우레스설페이트", "암모늄라우릴설페이트",
+            "암모늄라우레스설페이트", "포타슘하이드록사이드", "라우릭애씨드", "미리스틱애씨드"
+        ),
+        "std_ings": ()
+    },
+    {
+        "rule_key": "fragrance_eo",
+        "label": "인공향료·에센셜오일",
+        "guide_cues": ("향료", "에센셜오일", "색소"),
+        "raw_tokens": (
+            "향료", "리모넨", "리날룰", "시트로넬올", "제라니올", "유제놀", "시트랄",
+            "라벤더오일", "오렌지껍질오일", "레몬껍질오일", "베르가모트오일",
+            "로즈마리잎오일", "유칼립투스잎오일", "페퍼민트오일", "광귤껍질오일"
+        ),
+        "std_ings": ()
+    },
+    {
+        "rule_key": "menthol_cooling",
+        "label": "자극성 쿨링제(멘톨·페퍼민트)",
+        "guide_cues": ("멘톨", "페퍼민트"),
+        "raw_tokens": ("멘톨", "페퍼민트오일", "페퍼민트잎추출물", "캠퍼", "멘틸락테이트"),
+        "std_ings": ()
+    },
+    {
+        "rule_key": "aha",
+        "label": "AHA(각질산)",
+        "guide_cues": ("AHA", "각질산", "산성 박리", "산성 성분"),
+        "raw_tokens": ("글라이콜릭애씨드", "락틱애씨드", "만델릭애씨드", "말릭애씨드"),
+        "std_ings": ("AHA",)
+    },
+    {
+        "rule_key": "bha",
+        "label": "BHA(살리실산)",
+        "guide_cues": ("BHA", "살리실산", "각질산", "산성 박리", "산성 성분"),
+        "raw_tokens": ("살리실릭애씨드", "베타인살리실레이트"),
+        "std_ings": ("BHA",)
+    },
+    {
+        "rule_key": "retinol",
+        "label": "레티놀(광독성·고자극)",
+        "guide_cues": ("레티놀",),
+        "raw_tokens": ("레티놀", "레티날", "레티닐팔미테이트", "하이드록시피나콜론레티노에이트"),
+        "std_ings": ("레티놀",)
+    },
+    {
+        "rule_key": "pure_vitc",
+        "label": "고함량 순수 비타민C",
+        "guide_cues": ("비타민C",),
+        "raw_tokens": ("아스코빅애씨드", "3-o-에틸아스코빅애씨드"),
+        "std_ings": ("비타민C",)
+    },
+    {
+        "rule_key": "organic_uv_filter",
+        "label": "눈 시림 유발 유기자차 필터",
+        "guide_cues": ("유기자차",),
+        "raw_tokens": (
+            "에칠헥실메톡시신나메이트", "옥토크릴렌", "호모살레이트",
+            "에칠헥실살리실레이트", "부틸메톡시디벤조일메탄", "벤조페논"
+        ),
+        "std_ings": ("유기자차",)
+    },
+    {
+        "rule_key": "physical_scrub",
+        "label": "물리적 스크럽 입자",
+        "guide_cues": ("스크럽",),
+        "raw_tokens": ("호두껍질가루", "살구씨가루", "스크럽"),
+        "std_ings": ()
+    }
+]
+
+GOOD_ING_RAW_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "세라마이드": ("세라마이드",),
+    "히알루론산": ("하이알루로네이트", "히알루론산", "하이알루로닉애씨드"),
+    "판테놀": ("판테놀", "덱스판테놀", "판토락톤"),
+    "스쿠알란": ("스쿠알란",),
+    "시어버터": ("시어버터",),
+    "콜레스테롤": ("콜레스테롤",),
+    "지방산": ("스테아릭애씨드", "팔미틱애씨드", "올레익애씨드", "리놀레익애씨드"),
+    "나이아신아마이드": ("나이아신아마이드",),
+    "BHA": ("살리실릭애씨드", "베타인살리실레이트", "살리실산"),
+    "BHA(살리실산)": ("살리실릭애씨드", "베타인살리실레이트", "살리실산"),
+    "AHA": ("글라이콜릭애씨드", "락틱애씨드", "만델릭애씨드"),
+    "PHA": ("글루코노락톤", "락토바이오닉애씨드"),
+    "어성초": ("약모밀", "어성초"),
+    "티트리": ("티트리",),
+    "녹차추출물": ("녹차추출물", "녹차수", "녹차잎"),
+    "병풀추출물(시카)": ("병풀", "센텔라", "마데카소사이드", "아시아티코사이드", "시카"),
+    "시카/병풀": ("병풀", "센텔라", "마데카소사이드", "아시아티코사이드", "시카"),
+    "마데카소사이드": ("마데카소사이드", "마데카식애씨드"),
+    "알란토인": ("알란토인",),
+    "베타글루칸": ("베타-글루칸", "베타글루칸"),
+    "베타-글루칸": ("베타-글루칸", "베타글루칸"),
+    "글리세린": ("글리세린",),
+    "쑥추출물": ("쑥추출물", "사철쑥", "인진쑥", "약쑥"),
+    "징크": ("징크옥사이드", "징크피씨에이"),
+    "무기자차(징크옥사이드)": ("징크옥사이드", "티타늄디옥사이드"),
+    "무기자차/혼합자차": ("징크옥사이드", "티타늄디옥사이드"),
+    "비타민C": ("아스코빅", "아스코빌", "비타민C"),
+    "비타민E": ("토코페롤", "토코페릴"),
+    "글루타치온": ("글루타치온",),
+    "알부틴": ("알부틴",),
+    "트라넥사믹애씨드": ("트라넥사믹애씨드",),
+    "레티놀": ("레티놀", "레티날"),
+    "바쿠치올": ("바쿠치올",),
+    "펩타이드": ("펩타이드",),
+    "아데노신": ("아데노신",),
+    "콜라겐": ("콜라겐",),
+    "PDRN": ("소듐디엔에이", "폴리뉴클레오티드", "피디알엔"),
+    "알로에": ("알로에",),
+    "아줄렌": ("아줄렌", "구아이아줄렌")
+}
+
+def parse_ordered_ingredients(raw_txt: str) -> List[str]:
+    """화장품 전성분 문자열을 함량 내림차순 토큰 리스트로 정규화 분리"""
+    if not raw_txt:
+        return []
+    cleaned = re.sub(r"\([^)]*\)|\[[^\]]*\]", "", str(raw_txt))
+    protected = re.sub(r"(\d)\s*,\s*(\d)\s*-", r"\1__NC__\2-", cleaned)
+    tokens = []
+    for part in re.split(r"[,;，、\n]+", protected):
+        tok = re.sub(r"\s+", "", part.replace("__NC__", ",")).strip(" .:-").lower()
+        if tok:
+            tokens.append(tok)
+    return tokens
+
+def get_position_weight(rank_idx: int) -> float:
+    """화장품법상 함량 내림차순 표기 반영: 앞쪽 고함량(1~10순위)일수록 가중치 상승"""
+    if rank_idx < 0:
+        return 0.9
+    if rank_idx < 10:
+        return 1.30
+    if rank_idx < 22:
+        return 1.00
+    return 0.70
+
+def detect_avoid_hits(
+    raw_txt: str,
+    ext_ings: List[str],
+    avoid_ings: List[str]
+) -> List[Tuple[str, str, float]]:
+    """
+    설명형 avoid_ings 문구를 실제 전성분 별칭 사전(AVOID_RULE_CATALOG)으로 전개하여
+    실제 전성분/표준 성분에서 기피 성분을 정밀 탐지하고 함량 위치 가중치를 반환합니다.
+    반환: [(규칙 라벨, 매칭된 실제 성분명, 위치 가중치), ...]
+    """
+    if not avoid_ings:
+        return []
+
+    ordered_tokens = parse_ordered_ingredients(raw_txt)
+    ext_set = {normalize_ing_name(e) for e in (ext_ings or [])}
+    avoid_joined = " ".join(str(a) for a in avoid_ings)
+
+    hits: List[Tuple[str, str, float]] = []
+    matched_rule_keys = set()
+
+    for rule in AVOID_RULE_CATALOG:
+        # 각 avoid 문구별로 의도를 정확히 해석 ("레티놀 사용 시 AHA/BHA 동시 도포"에서 레티놀 자체를 기피로 오탐 방지)
+        rule_triggered = False
+        for av_item in avoid_ings:
+            av_l = str(av_item).lower()
+            if rule["rule_key"] == "retinol" and "레티놀 사용 시" in av_l:
+                continue
+            if any(cue.lower() in av_l for cue in rule["guide_cues"]):
+                rule_triggered = True
+                break
+        if not rule_triggered:
+            continue
+        if rule["rule_key"] in matched_rule_keys:
+            continue
+
+        # 1) 실제 전성분 순서 토큰 검사 (지방알코올 오탐 방지 포함)
+        found_tok = ""
+        found_idx = -1
+        for idx, tok in enumerate(ordered_tokens):
+            if rule["rule_key"] == "drying_alcohol":
+                if any(safe in tok for safe in SAFE_FATTY_ALCOHOL_PATTERNS):
+                    continue
+                if tok == "알코올" or any(rt in tok for rt in rule["raw_tokens"]):
+                    found_tok = tok
+                    found_idx = idx
+                    break
+            else:
+                if any(rt in tok for rt in rule["raw_tokens"]):
+                    found_tok = tok
+                    found_idx = idx
+                    break
+
+        if found_tok:
+            matched_rule_keys.add(rule["rule_key"])
+            hits.append((rule["label"], found_tok, get_position_weight(found_idx)))
+            continue
+
+        # 2) 표준 성분 매칭 검사
+        for std_t in rule["std_ings"]:
+            if std_t in ext_set:
+                matched_rule_keys.add(rule["rule_key"])
+                hits.append((rule["label"], std_t, 1.0))
+                break
+
+    return hits
+
+def score_good_ingredients_weighted(
+    raw_txt: str,
+    ext_ings: List[str],
+    good_ings: List[str]
+) -> Tuple[List[str], float]:
+    """권장 성분 매칭 리스트와 전성분 함량 순서 가중 합산 점수를 계산"""
+    ordered_tokens = parse_ordered_ingredients(raw_txt)
+    ext_norm = [normalize_ing_name(e) for e in (ext_ings or [])]
+
+    matched_good: List[str] = []
+    weighted_sum = 0.0
+
+    for g in (good_ings or []):
+        g_norm = normalize_ing_name(g.split("(")[0].strip())
+        aliases = GOOD_ING_RAW_ALIASES.get(g) or GOOD_ING_RAW_ALIASES.get(g_norm) or (g.split("(")[0].strip().lower(),)
+
+        best_idx = -1
+        for idx, tok in enumerate(ordered_tokens):
+            if any(al.lower() in tok for al in aliases):
+                best_idx = idx
+                break
+
+        in_ext = any(g_norm == e or g_norm in e or e in g_norm for e in ext_norm)
+        if best_idx >= 0 or in_ext:
+            matched_good.append(g)
+            weighted_sum += get_position_weight(best_idx if best_idx >= 0 else 15)
+
+    return matched_good, weighted_sum
+
+def evaluate_candidate_vanity_interaction(
+    candidate_ings: List[str],
+    candidate_macro: str,
+    vanity_caution_ings: List[str],
+    vanity_all_ings: List[str],
+    time_of_day: str = "BOTH"
+) -> Tuple[float, List[str], List[str]]:
+    """
+    추천 후보 제품과 사용자 보유 화장대 성분 간 상극(감점) 및 시너지(가산점)를 실제 검증합니다.
+    반환: (점수 보정치, 상극 경고 목록, 시너지 태그 목록)
+    """
+    cand_set = {normalize_ing_name(x) for x in (candidate_ings or [])}
+    vanity_caut = {normalize_ing_name(x) for x in (vanity_caution_ings or [])}
+    vanity_all = {normalize_ing_name(x) for x in (vanity_all_ings or [])}.union(vanity_caut)
+
+    delta = 0.0
+    conflict_notes: List[str] = []
+    synergy_notes: List[str] = []
+
+    # 워시오프 클렌저는 리브온 제품 대비 상극 페널티를 절반으로 완화
+    is_washoff = (candidate_macro == "CLEANSING")
+    scale = 0.45 if is_washoff else 1.0
+
+    # 1) PAIR_INTERACTION_RULES 기반 실제 상극 검증
+    for rule in PAIR_INTERACTION_RULES:
+        r_pair = list(rule["ings"])
+        if len(r_pair) != 2:
+            continue
+        a, b = r_pair[0], r_pair[1]
+        cross_hit = (a in cand_set and b in vanity_all) or (b in cand_set and a in vanity_all)
+        if not cross_hit:
+            continue
+
+        # 아침(AM) 비타민C 추천 & 저녁 전용 레티놀 보유 조합은 권장 시분할이므로 패널티 면제
+        if time_of_day == "AM" and rule["ings"] == {"레티놀", "비타민C"} and ("비타민C" in cand_set) and ("레티놀" not in cand_set):
+            continue
+
+        if rule["risk_code"] == "HIGH_CAUTION":
+            delta -= 30.0 * scale
+            conflict_notes.append(f"보유 성분({a}/{b}) 높은 주의 상극")
+        else:
+            delta -= 16.0 * scale
+            conflict_notes.append(f"보유 성분({a}/{b}) 자극 주의")
+
+    # 동일 고자극 활성 성분(레티놀/AHA/BHA) 중복 방지
+    if not is_washoff:
+        if "레티놀" in cand_set and "레티놀" in vanity_all:
+            delta -= 26.0
+            conflict_notes.append("보유 레티놀 중복 과잉 주의")
+        elif any(x in cand_set and x in vanity_all for x in ("AHA", "BHA")):
+            dup_acid = [x for x in ("AHA", "BHA") if x in cand_set and x in vanity_all]
+            delta -= 14.0
+            conflict_notes.append(f"보유 각질산({', '.join(dup_acid)}) 중복 주의")
+
+    # 2) SYNERGY_RULES 기반 보유 화장대 시너지 부스트
+    syn_bonus = 0.0
+    for syn_pair, _ in SYNERGY_RULES:
+        sp = list(syn_pair)
+        if len(sp) != 2:
+            continue
+        a, b = sp[0], sp[1]
+        if (a in cand_set and b in vanity_all and a not in vanity_all) or (b in cand_set and a in vanity_all and b not in vanity_all):
+            syn_bonus += 6.0
+            other = b if a in cand_set else a
+            mine = a if a in cand_set else b
+            synergy_notes.append(f"보유 {other} × {mine} 시너지")
+    delta += min(12.0, syn_bonus)
+
+    return delta, list(dict.fromkeys(conflict_notes)), list(dict.fromkeys(synergy_notes))
 
 
 def classify_product_time_slot(item_type: str, active_ings: List[str], name: str = "", category: str = "") -> Dict[str, str]:
@@ -2152,14 +2491,26 @@ def find_recommended_cosmetics_from_db(
     good_ings: List[str],
     avoid_ings: List[str],
     owned_product_ids: set,
-    limit: int = 4
+    limit: int = 4,
+    time_of_day: str = "BOTH",
+    vanity_caution_ings: Optional[List[str]] = None,
+    vanity_all_ings: Optional[List[str]] = None,
+    env_context: Optional[Dict[str, Any]] = None,
+    makeup_val: int = 1,
+    demote_product_ids: Optional[set] = None
 ) -> List[Dict[str, Any]]:
     sub_cat, target_macro, target_sub, type_keywords, std_type = map_step_to_db_filter(step_text)
     st_info = SKIN_TYPE_PROFILES.get(skin_type, SKIN_TYPE_PROFILES["수부지"])
     c_info = CONCERN_CRITERIA_MAP.get(concern, CONCERN_CRITERIA_MAP["수분/속건조"])
 
-    prefer_kws = st_info.get("prefer_keywords", []) + c_info.get("prefer_keywords", [])
-    avoid_kws = st_info.get("avoid_keywords", [])
+    prefer_kws = list(dict.fromkeys(st_info.get("prefer_keywords", []) + c_info.get("prefer_keywords", [])))
+    avoid_kws = list(dict.fromkeys(st_info.get("avoid_keywords", [])))
+    env = env_context or {}
+    env_hum = env.get("humidity")
+    env_temp = env.get("temp")
+    env_uv_eff = env.get("uv_max_today") if env.get("uv_max_today") is not None else env.get("uv_index")
+    env_pm25 = env.get("pm25")
+    demote_ids = demote_product_ids or set()
 
     cur = conn.cursor()
     cur.execute("""
@@ -2178,6 +2529,7 @@ def find_recommended_cosmetics_from_db(
         raw_txt = r["raw_ingredients_text"] or ""
         itype = r["item_type"] or ""
         pname = r["product_name"] or ""
+        combined_name = f"{pname} {itype}"
         prod_macro, prod_sub = classify_cosmetic_role(itype, pname, r["sub_category"] or "")
 
         if prod_macro != target_macro:
@@ -2185,41 +2537,148 @@ def find_recommended_cosmetics_from_db(
 
         ext_ings = [normalize_ing_name(x) for x in extract_standard_ingredients(raw_txt)]
         ext_ings = list(dict.fromkeys(ext_ings))
+        ext_set = set(ext_ings)
 
-        score = 0
-        matched_kws = []
+        score = 0.0
+        matched_kws: List[str] = []
+        context_tags: List[str] = []
+
+        # 1) 제형 정밀 일치도
         if prod_sub == target_sub:
-            score += 18
-        elif any(k in itype or k in pname for k in type_keywords):
-            score += 10
+            score += 18.0
+        elif any(k in combined_name for k in type_keywords):
+            score += 10.0
 
-        matched_good = [g for g in good_ings if any(g in e or e in g for e in ext_ings) or g in raw_txt]
-        score += len(matched_good) * 9
+        # 2) 권장 유효 성분 매칭 (전성분 함량 순서 위치 가중치 반영)
+        matched_good, good_weighted_sum = score_good_ingredients_weighted(raw_txt, ext_ings, good_ings)
+        score += good_weighted_sum * 9.0
 
+        # 3) 피부유형·고민 선호/기피 제형 키워드 (특정 제품명 키워드 과다 중복 쏠림 방지를 위해 상한 적용)
+        kw_bonus = 0.0
         for pkw in prefer_kws:
-            if pkw in pname or pkw in itype:
-                score += 11
+            if pkw in combined_name:
+                kw_bonus += 6.0
                 if pkw not in matched_kws:
                     matched_kws.append(pkw)
+        score += min(18.0, kw_bonus)
 
         for akw in avoid_kws:
-            if akw in pname or akw in itype:
-                score -= 18
+            if akw in combined_name:
+                score -= 16.0
 
-        has_avoid_ing = False
-        for av in avoid_ings:
-            av_clean = av.split("(")[0].strip()
-            if av_clean and (av_clean in ext_ings or av_clean in raw_txt):
-                score -= 14
-                has_avoid_ing = True
+        # 4) 기피 성분 정밀 탐지 (별칭 사전 + 지방알코올 오탐 배제 + 함량 위치 가중치)
+        avoid_hits = detect_avoid_hits(raw_txt, ext_ings, avoid_ings)
+        avoid_penalty = sum(16.0 * pos_w for _, _, pos_w in avoid_hits)
+        score -= avoid_penalty
+        has_avoid_ing = len(avoid_hits) > 0
 
-        fit_score = min(99, max(76, 80 + len(matched_good) * 4 + (4 if score > 35 else 0)))
-        scored_items.append((score, fit_score, matched_good, matched_kws, has_avoid_ing, ext_ings, r))
+        # 5) 보유 화장대 주의/전체 성분과의 실제 상극 회피 & 시너지 부스트
+        vanity_delta, conflict_notes, synergy_notes = evaluate_candidate_vanity_interaction(
+            candidate_ings=ext_ings,
+            candidate_macro=prod_macro,
+            vanity_caution_ings=vanity_caution_ings or [],
+            vanity_all_ings=vanity_all_ings or [],
+            time_of_day=time_of_day
+        )
+        score += vanity_delta
 
-    scored_items.sort(key=lambda x: (-x[0], x[6]["product_id"]))
+        # 6) AM/PM 시간대 목적 차별화
+        if time_of_day == "AM":
+            if prod_macro != "CLEANSING" and (
+                any(k in ext_set for k in ("레티놀", "AHA"))
+                or any(k in combined_name for k in ("나이트", "슬리핑", "레티놀"))
+            ):
+                score -= 28.0
+            if any(k in combined_name for k in ("수딩", "젤", "워터", "산뜻", "선세럼", "선젤", "플루이드")) or any(
+                k in ext_set for k in ("비타민C", "나이아신아마이드", "녹차추출물")
+            ):
+                score += 6.0
+                context_tags.append("아침 산뜻·항산화 적합")
+        elif time_of_day == "PM":
+            if any(k in combined_name for k in ("장벽", "리페어", "재생", "나이트", "고보습", "앰플", "크림")) or any(
+                k in ext_set for k in ("세라마이드", "판테놀", "펩타이드", "PDRN", "바쿠치올")
+            ):
+                score += 6.0
+                context_tags.append("저녁 장벽·회복 집중")
+            if skin_type != "민감성" and "레티놀" in ext_set and not conflict_notes:
+                score += 4.0
+
+        # 7) 실시간 날씨(습도·기온·UV·미세먼지) & 메이크업 빈도 컨텍스트 동적 가중치
+        if env_hum is not None:
+            if env_hum <= 40:
+                if any(k in ext_set for k in ("세라마이드", "히알루론산", "스쿠알란", "판테놀")):
+                    score += 7.0
+                    context_tags.append(f"건조 환경(습도 {env_hum}%) 보습 강화")
+                if any(k in ext_set for k in ("AHA", "BHA")) and prod_macro != "CLEANSING":
+                    score -= 6.0
+            elif env_hum >= 75 or (env_temp is not None and env_temp >= 28):
+                if any(k in combined_name for k in ("수딩", "젤", "워터", "산뜻", "선젤", "선세럼", "플루이드")):
+                    score += 7.0
+                    context_tags.append("고온다습 산뜻 제형")
+                if any(k in combined_name for k in ("오일밤", "고영양", "리치", "버터")):
+                    score -= 7.0
+
+        if env_uv_eff is not None and env_uv_eff >= 6.0:
+            if time_of_day == "AM":
+                if prod_macro == "SUNCARE" or any(k in ext_set for k in ("비타민C", "비타민E", "녹차추출물", "나이아신아마이드", "무기자차(티타늄)", "광안정성유기자차")):
+                    score += 8.0
+                    context_tags.append(f"고자외선(UV {env_uv_eff}) 방어")
+                if prod_macro != "CLEANSING" and any(k in ext_set for k in ("AHA", "BHA", "레티놀")):
+                    score -= 14.0
+
+        if env_pm25 is not None and env_pm25 >= 35.0:
+            if prod_macro in ("CLEANSING", "TONER", "SERUM") and (
+                any(k in ext_set for k in ("병풀추출물(시카)", "어성초", "판테놀", "알란토인"))
+                or any(k in combined_name for k in ("약산성", "딥클렌징", "녹두", "진정"))
+            ):
+                score += 7.0
+                context_tags.append(f"미세먼지(PM2.5 {env_pm25}) 진정·세정")
+
+        if makeup_val == 2 and prod_macro == "CLEANSING":
+            if prod_sub == "CLEANSING_OIL" or any(k in combined_name for k in ("오일", "밤", "리무버", "딥클렌징")):
+                score += 9.0
+                context_tags.append("진한 메이크업 1차 세정 적합")
+
+        # AM에 이미 1순위로 추천된 제품과 PM 추천 목적별 다양화
+        if r["product_id"] in demote_ids:
+            score -= 14.0
+
+        # 8) 변별력 있는 실제 점수 연동 fit_score (감점·상극이 정직하게 반영되며 99점 포화 방지)
+        raw_fit = round(54.0 + (score * 0.50) - (10.0 if conflict_notes else 0.0))
+        fit_score = int(min(98, max(42, raw_fit)))
+
+        scored_items.append((
+            score, fit_score, matched_good, matched_kws, has_avoid_ing,
+            avoid_hits, conflict_notes, synergy_notes, context_tags, ext_ings, r
+        ))
+
+    scored_items.sort(key=lambda x: (-x[0], x[10]["product_id"]))
+
+    # 9) 브랜드 다양성 보장(MMR 경량화): 상위 limit개에서 동일 브랜드 도배 방지
+    diverse_selected = []
+    seen_brands = set()
+    overflow_items = []
+    for item in scored_items:
+        brand_key = (item[10]["company"] or "").strip()
+        if brand_key and brand_key in seen_brands:
+            overflow_items.append(item)
+            continue
+        if brand_key:
+            seen_brands.add(brand_key)
+        diverse_selected.append(item)
+        if len(diverse_selected) >= limit:
+            break
+    if len(diverse_selected) < limit:
+        for item in overflow_items:
+            diverse_selected.append(item)
+            if len(diverse_selected) >= limit:
+                break
 
     results = []
-    for rank_idx, (score, fit_score, matched_good, matched_kws, has_avoid_ing, ext_ings, r) in enumerate(scored_items[:limit], start=1):
+    for rank_idx, (
+        score, fit_score, matched_good, matched_kws, has_avoid_ing,
+        avoid_hits, conflict_notes, synergy_notes, context_tags, ext_ings, r
+    ) in enumerate(diverse_selected, start=1):
         raw_txt = r["raw_ingredients_text"] or ""
         display_ings = ext_ings[:6] if ext_ings else [s.strip() for s in raw_txt.split(",")[:4] if s.strip()]
 
@@ -2228,10 +2687,16 @@ def find_recommended_cosmetics_from_db(
             reason_parts.append(f"[{skin_type} · {concern}] 권장 성분({', '.join(matched_good[:3])}) 함유")
         elif display_ings:
             reason_parts.append(f"보습·진정 핵심 성분({', '.join(display_ings[:2])}) 배합")
-        if matched_kws:
+        if synergy_notes:
+            reason_parts.append(synergy_notes[0])
+        if context_tags:
+            reason_parts.append(context_tags[0])
+        elif matched_kws:
             reason_parts.append(f"'{matched_kws[0]}' 맞춤 제형 라인")
-        if not has_avoid_ing:
-            reason_parts.append(f"{skin_type} 기피·주의 성분 배제")
+        if not has_avoid_ing and not conflict_notes:
+            reason_parts.append(f"{skin_type} 기피·상극 성분 배제")
+        elif conflict_notes:
+            reason_parts.append(f"⚠️ {conflict_notes[0]}")
 
         recommend_reason = " · ".join(reason_parts) if reason_parts else f"[{skin_type}] 피부의 [{std_type}] 단계에 적합한 균형 처방 제품"
 
@@ -2246,6 +2711,10 @@ def find_recommended_cosmetics_from_db(
             "recommend_reason": recommend_reason,
             "active_ingredients": display_ings,
             "matched_good_ingredients": matched_good,
+            "avoid_warnings": [h[0] for h in avoid_hits],
+            "vanity_conflicts": conflict_notes,
+            "synergy_tags": synergy_notes,
+            "context_tags": context_tags,
             "sample_ingredients": make_sample_ings(raw_txt, 4),
             "raw_ingredients_text": raw_txt
         })
@@ -2256,40 +2725,96 @@ def match_owned_product_for_step(
     step_title: str,
     skin_type: str,
     time_of_day: str,
-    vanity_items: List[Dict[str, Any]]
-) -> Optional[Dict[str, Any]]:
+    vanity_items: List[Dict[str, Any]],
+    concern: str = "수분/속건조",
+    good_ings: Optional[List[str]] = None,
+    avoid_ings: Optional[List[str]] = None,
+    env_context: Optional[Dict[str, Any]] = None,
+    used_in_slot_keys: Optional[set] = None,
+    other_slot_used_keys: Optional[set] = None
+) -> Tuple[Optional[Dict[str, Any]], int]:
+    """
+    보유 화장대 제품 중 단순히 첫 번째([0])가 아니라
+    제형 정밀 일치 + 권장/기피 성분(함량 위치 가중) + AM/PM 시분할·날씨 적합도 점수가 가장 높은 최적 제품을 선별합니다.
+    """
     _, target_macro, target_sub, _, _ = map_step_to_db_filter(step_title)
+    st_info = SKIN_TYPE_PROFILES.get(skin_type, SKIN_TYPE_PROFILES["수부지"])
+    c_info = CONCERN_CRITERIA_MAP.get(concern, CONCERN_CRITERIA_MAP["수분/속건조"])
+    eff_good = good_ings if good_ings is not None else list(dict.fromkeys(st_info["good_ings"][:3] + c_info["good_ings"][:3]))
+    eff_avoid = avoid_ings if avoid_ings is not None else list(dict.fromkeys(st_info["avoid_ings"][:2] + c_info["avoid_ings"][:2]))
+    env = env_context or {}
+    env_hum = env.get("humidity")
+    used_keys = used_in_slot_keys or set()
+    other_used_keys = other_slot_used_keys or set()
 
-    exact_sub_matches = []
-    macro_matches = []
-
-    for v in vanity_items:
+    scored_candidates = []
+    for idx_v, v in enumerate(vanity_items):
         v_name = v.get("name", "")
         v_type = v.get("item_type", "")
+        v_raw = v.get("raw_ingredients_text", "") or ""
+        v_key = f"{v.get('product_id', 0)}_{v_name}"
         v_macro, v_sub = classify_cosmetic_role(v_type, v_name, v.get("category", ""))
         if v_macro != target_macro:
             continue
 
         v_ings = [normalize_ing_name(i) for i in v.get("active_ingredients", [])]
-        if time_of_day == "AM" and v_macro != "CLEANSING" and any(k in v_ings for k in ["레티놀", "AHA"]):
+        v_set = set(v_ings)
+        combined = f"{v_name} {v_type}"
+
+        if time_of_day == "AM" and v_macro != "CLEANSING" and any(k in v_set for k in ("레티놀", "AHA")):
             continue
         if time_of_day == "PM" and v_macro == "SUNCARE":
             continue
-        if skin_type == "민감성" and any(k in v_ings for k in ["레티놀", "AHA"]):
+        if skin_type == "민감성" and any(k in v_set for k in ("레티놀", "AHA")):
             continue
-        if skin_type in ["지성", "여드름성"] and time_of_day == "AM" and any(k in (v_name + v_type) for k in ["밤", "오일", "나이트"]):
+        if skin_type in ["지성", "여드름성"] and time_of_day == "AM" and any(k in combined for k in ("밤", "오일", "나이트")):
             continue
 
-        if v_sub == target_sub:
-            exact_sub_matches.append(v)
-        else:
-            macro_matches.append(v)
+        score = 22.0 if v_sub == target_sub else 10.0
 
-    if exact_sub_matches:
-        return exact_sub_matches[0]
-    if macro_matches:
-        return macro_matches[0]
-    return None
+        # 동일 시간대 루틴에서 이미 다른 단계에 배치된 제품은 중복 배치 회피
+        if v_key in used_keys:
+            score -= 18.0
+
+        # 동일 역할군 보유 제품이 여러 개일 때 아침에 이미 배치된 제품은 저녁에 다른 보유 제품(시분할) 우선 활용
+        if v_key in other_used_keys and v_macro in ("SERUM", "TONER", "CREAM"):
+            score -= 7.0
+
+        _, good_w = score_good_ingredients_weighted(v_raw, v_ings, eff_good)
+        score += good_w * 9.0
+
+        avoid_hits = detect_avoid_hits(v_raw, v_ings, eff_avoid)
+        score -= sum(14.0 * pw for _, _, pw in avoid_hits)
+
+        if time_of_day == "AM":
+            if any(k in v_set for k in ("비타민C", "나이아신아마이드", "녹차추출물")) or any(k in combined for k in ("수딩", "젤", "워터", "산뜻", "아침")):
+                score += 10.0
+            if "BHA" in v_set and v_macro != "CLEANSING":
+                score -= 6.0
+        elif time_of_day == "PM":
+            # 저녁 전용 활성(레티놀·AHA·나이트/슬리핑)은 저녁 시간대 최우선 시분할 배치
+            if any(k in v_set for k in ("레티놀", "AHA")) or any(k in combined for k in ("나이트", "슬리핑")):
+                score += 16.0
+            elif any(k in v_set for k in ("바쿠치올", "세라마이드", "판테놀", "펩타이드", "PDRN")) or any(k in combined for k in ("장벽", "리페어", "재생", "앰플")):
+                score += 8.0
+            if "아침" in combined:
+                score -= 6.0
+
+        if env_hum is not None:
+            if env_hum <= 40 and any(k in v_set for k in ("세라마이드", "히알루론산", "스쿠알란", "판테놀")):
+                score += 6.0
+            elif env_hum >= 75 and any(k in combined for k in ("수딩", "젤", "산뜻", "워터")):
+                score += 6.0
+
+        fit_score = int(min(98, max(62, round(66.0 + score * 0.65))))
+        scored_candidates.append((score, fit_score, -idx_v, v))
+
+    if not scored_candidates:
+        return None, 0
+
+    scored_candidates.sort(key=lambda x: (-x[0], -x[2]))
+    best = scored_candidates[0]
+    return best[3], best[1]
 
 
 def build_detailed_routine_steps(
@@ -2301,7 +2826,12 @@ def build_detailed_routine_steps(
     vanity_items: List[Dict[str, Any]],
     vanity_caution_ings: List[str],
     owned_product_ids: set,
-    env_summary_text: str = ""
+    env_summary_text: str = "",
+    vanity_all_ings: Optional[List[str]] = None,
+    env_context: Optional[Dict[str, Any]] = None,
+    makeup_val: int = 1,
+    demote_product_ids: Optional[set] = None,
+    other_slot_used_keys: Optional[set] = None
 ) -> Tuple[List[Dict[str, Any]], set]:
     detailed_steps = []
     used_vanity_keys = set()
@@ -2310,47 +2840,71 @@ def build_detailed_routine_steps(
         _, macro_role, _, _, std_type = map_step_to_db_filter(step_title)
         guide = get_step_ingredient_guide(step_title, skin_type, concern, time_of_day, vanity_caution_ings)
 
-        owned_match = match_owned_product_for_step(step_title, skin_type, time_of_day, vanity_items)
+        owned_match, owned_fit_score = match_owned_product_for_step(
+            step_title=step_title,
+            skin_type=skin_type,
+            time_of_day=time_of_day,
+            vanity_items=vanity_items,
+            concern=concern,
+            good_ings=guide["good_ingredients"],
+            avoid_ings=guide["avoid_ingredients"],
+            env_context=env_context,
+            used_in_slot_keys=used_vanity_keys,
+            other_slot_used_keys=other_slot_used_keys
+        )
         if owned_match:
             v_key = f"{owned_match.get('product_id', 0)}_{owned_match.get('name', '')}"
             used_vanity_keys.add(v_key)
 
         db_recs = find_recommended_cosmetics_from_db(
-            conn, step_title, skin_type, concern, guide["good_ingredients"], guide["avoid_ingredients"], owned_product_ids, limit=4
+            conn=conn,
+            step_text=step_title,
+            skin_type=skin_type,
+            concern=concern,
+            good_ings=guide["good_ingredients"],
+            avoid_ings=guide["avoid_ingredients"],
+            owned_product_ids=owned_product_ids,
+            limit=4,
+            time_of_day=time_of_day,
+            vanity_caution_ings=vanity_caution_ings,
+            vanity_all_ings=vanity_all_ings,
+            env_context=env_context,
+            makeup_val=makeup_val,
+            demote_product_ids=demote_product_ids
         )
 
         time_kor = "아침(AM) 방어" if time_of_day == "AM" else "저녁(PM) 집중 회복"
         env_reason = (
-            f"실제 기상 데이터({env_summary_text}) 및 [{skin_type}] 피부 특성을 반영했습니다."
+            f"실제 기상 데이터({env_summary_text}) 및 [{skin_type}] 피부 특성을 랭킹에 반영했습니다."
             if env_summary_text
             else f"실시간 기상 데이터 미수신으로 [{skin_type}] 피부와 {time_kor} 목적 기준으로 배치했습니다."
         )
 
         if owned_match:
             prod_ings = ", ".join(owned_match.get("active_ingredients", [])[:4]) or "보습·진정 성분"
-            fit_score = 95 if skin_type in ["수부지", "복합성"] else 93
+            fit_score = owned_fit_score
             xai_reasons = [
-                f"내 화장대 보유 제품 중 [{skin_type}] 피부의 [{std_type}] 단계에 적합하여 1순위로 배치했습니다.",
+                f"내 화장대 보유 제품 중 [{skin_type} · {concern}] 적합도 점수가 가장 높아 [{std_type}] 1순위로 배치했습니다.",
                 f"선택하신 [{concern}] 고민 관리에 유효한 성분({prod_ings})이 확인되었습니다.",
                 env_reason
             ]
             xai_evidence = [
-                f"[{skin_type}] 제형 적합성 및 6대 역할군({macro_role}) 기준 충족",
+                f"[{skin_type}] 제형 적합성 · 전성분 함량 순서 · 기피 성분 배제 평가 통과",
                 f"{time_kor} 시간대 광독성·산도(pH) 안전성 검증 통과"
             ]
             xai_extra = f"보유 제품으로 우선 관리할 수 있으며, [{skin_type}] 컨디션에 따라 사용량을 조절하세요."
         else:
             top_rec = db_recs[0] if db_recs else {}
-            fit_score = top_rec.get("fit_score", 91)
+            fit_score = top_rec.get("fit_score", 85)
             rec_ings = ", ".join((top_rec.get("active_ingredients") or guide["good_ingredients"])[:3])
             xai_reasons = [
-                f"현재 내 화장대에 [{skin_type}] 피부용 [{std_type}] 제품이 비어 있어, DB 중 적합도 상위 {len(db_recs)}개 제품을 추천했습니다.",
+                f"현재 내 화장대에 [{skin_type}] 피부용 [{std_type}] 제품이 비어 있어, 전성분·상극·환경 점수 상위 {len(db_recs)}개 제품을 추천했습니다.",
                 f"[{skin_type} · {concern}] 맞춤 유효 성분({rec_ings})이 포함되어 있습니다.",
                 env_reason
             ]
             xai_evidence = [
-                f"피부 유형([{skin_type}]) 제형 선호도 및 고민([{concern}]) 기능적 연관성 평가",
-                f"보유 화장대 주의 성분({', '.join(vanity_caution_ings) if vanity_caution_ings else '없음'})과의 상극 회피 검증"
+                f"피부 유형([{skin_type}]) 제형 선호도 · 전성분 함량 위치 · 기피 성분 정밀 필터링 적용",
+                f"보유 화장대 주의 성분({', '.join(vanity_caution_ings) if vanity_caution_ings else '없음'})과의 상극 회피 및 시너지 검증 완료"
             ]
             xai_extra = "새로 제품을 구비하실 때 위 포함 권장(O) 성분이 들어있고 배제 권장(X) 성분이 없는지 확인하세요."
 
@@ -2375,13 +2929,36 @@ def build_detailed_routine_steps(
     return detailed_steps, used_vanity_keys
 
 
+SUPPLEMENT_SYNERGY_MAP: Dict[str, Tuple[str, ...]] = {
+    "비타민C": ("글루타치온", "저분자 콜라겐", "비타민E", "아연(징크)"),
+    "판토텐산": ("아연(징크)", "비타민B군"),
+    "아연(징크)": ("판토텐산", "비타민C", "비타민B군"),
+    "히알루론산": ("저분자 콜라겐", "비타민C", "오메가3"),
+    "저분자 콜라겐": ("비타민C", "히알루론산", "비타민B군"),
+    "오메가3": ("비타민D", "코엔자임Q10", "루테인"),
+    "비타민D": ("칼슘", "마그네슘", "오메가3"),
+    "마그네슘": ("비타민D", "비타민B군", "L-테아닌"),
+    "글루타치온": ("비타민C", "밀크씨슬"),
+    "밀크씨슬": ("비타민B군", "글루타치온"),
+    "코엔자임Q10": ("오메가3", "비타민C", "아스타잔틴"),
+    "유산균(프로바이오틱스)": ("아연(징크)", "비타민D")
+}
+
+UNRELATED_SUPP_NAME_CUES = (
+    "단백질보충", "프로틴", "웨이트", "게이너", "키토산", "가르시니아",
+    "다이어트", "체지방", "키즈", "어린이", "베이비", "홍삼", "인삼", "관절"
+)
+
 def build_supplement_dosing_recommendations(
     conn: sqlite3.Connection,
     ranked_nutrient_candidates: List[Dict[str, Any]],
     user_registered_nutrients: set,
-    supplement_limit: int = 3
+    supplement_limit: int = 3,
+    vanity_ings: Optional[set] = None
 ) -> List[Dict[str, Any]]:
     limit_cnt = max(1, min(4, int(supplement_limit or 3)))
+    vanity_ing_set = vanity_ings or set()
+    has_retinol_vanity = "레티놀" in vanity_ing_set
 
     novel_candidates = [c for c in ranked_nutrient_candidates if c["nutrient"] not in user_registered_nutrients]
     already_taking_candidates = [c for c in ranked_nutrient_candidates if c["nutrient"] in user_registered_nutrients]
@@ -2409,6 +2986,7 @@ def build_supplement_dosing_recommendations(
 
     for rank_idx, cand in enumerate(selected_list, start=1):
         nut = cand["nutrient"]
+        is_taking = nut in user_registered_nutrients
         meta = SUPPLEMENT_DOSING_GUIDE.get(nut, {
             "when_slot": "☀️ 아침 또는 점심 식사 직후",
             "when_category": "MORNING",
@@ -2419,21 +2997,117 @@ def build_supplement_dosing_recommendations(
         })
 
         kw = meta.get("search_keyword", nut)
+        # 1차: 제품명에 핵심 타겟 영양소가 명시된 주력 제품군 우선 조회 (트레이스 첨가 프로틴/칼슘 오추천 방지)
         cur.execute("""
             SELECT product_id, company, product_name, primary_function, caution, raw_ingredients_text
             FROM products
-            WHERE category = 'Supplement' AND (product_name LIKE ? OR raw_ingredients_text LIKE ?)
-            ORDER BY product_id ASC LIMIT 2
-        """, (f"%{kw}%", f"%{kw}%"))
-        rows = cur.fetchall()
+            WHERE category = 'Supplement' AND product_name LIKE ?
+            LIMIT 60
+        """, (f"%{kw}%",))
+        name_rows = cur.fetchall()
+
+        seen_pids = {r["product_id"] for r in name_rows}
+        pool_rows = list(name_rows)
+
+        if len(pool_rows) < 20:
+            cur.execute("""
+                SELECT product_id, company, product_name, primary_function, caution, raw_ingredients_text
+                FROM products
+                WHERE category = 'Supplement' AND raw_ingredients_text LIKE ?
+                LIMIT 60
+            """, (f"%{kw}%",))
+            for r in cur.fetchall():
+                if r["product_id"] not in seen_pids:
+                    seen_pids.add(r["product_id"])
+                    pool_rows.append(r)
+
+        synergy_targets = set(SUPPLEMENT_SYNERGY_MAP.get(nut, ()))
+        scored_supps = []
+        for r in pool_rows:
+            pname = r["product_name"] or ""
+            raw_txt = r["raw_ingredients_text"] or ""
+            brand = (r["company"] or "").strip()
+            ordered_toks = parse_ordered_ingredients(raw_txt)
+            cand_nuts = extract_nutrients_from_user_supplement(pname, [], raw_txt)
+            cand_nut_set = set(cand_nuts)
+
+            sc = 0.0
+            reasons = []
+
+            # 주원료 적합성: 제품명 직접 명시 + 전성분 상단 위치
+            if kw.lower() in pname.lower():
+                sc += 36.0
+                reasons.append(f"'{kw}' 주력 기능성 제품")
+            kw_pos = -1
+            for idx_t, tok in enumerate(ordered_toks[:12]):
+                if kw.lower() in tok:
+                    kw_pos = idx_t
+                    break
+            if 0 <= kw_pos < 3:
+                sc += 20.0
+            elif 3 <= kw_pos < 7:
+                sc += 10.0
+            elif kw_pos >= 7:
+                sc += 3.0
+
+            # 무관한 타겟 제품(단백질 쉐이크·키토산·키즈 등) 감점 & 수출용 제품 소폭 후순위
+            if any(u in pname for u in UNRELATED_SUPP_NAME_CUES) and not any(u in kw for u in UNRELATED_SUPP_NAME_CUES):
+                sc -= 24.0
+            if "수출용" in pname:
+                sc -= 8.0
+
+            # 복합제에 불필요하게 과다 원료가 섞이지 않은 깔끔한 포뮬러 선호
+            if 1 <= len(cand_nuts) <= 3:
+                sc += 6.0
+
+            # 이미 복용 중인 영양제 성분과의 중복 과다 섭취 회피 페널티
+            overlap_dups = [x for x in cand_nut_set if x in user_registered_nutrients and (not is_taking or x != nut)]
+            if overlap_dups:
+                sc -= len(overlap_dups) * 18.0
+            elif user_registered_nutrients:
+                sc += 6.0
+                reasons.append("복용 중 영양제와 중복 없음")
+
+            # 외용 레티놀 보유 시 비타민A 함유 영양제 강력 감점
+            if has_retinol_vanity and "비타민A" in cand_nut_set:
+                sc -= 35.0
+
+            # 시너지 원료 동시 배합 가산점
+            syn_hits = [s for s in cand_nut_set if s in synergy_targets and s not in user_registered_nutrients]
+            if syn_hits:
+                sc += min(12.0, len(syn_hits) * 6.0)
+                reasons.append(f"{syn_hits[0]} 시너지 배합")
+
+            scored_supps.append((sc, brand, reasons, r))
+
+        scored_supps.sort(key=lambda x: (-x[0], x[3]["product_id"]))
+
+        # 브랜드 다양성 보장 (상위 2개에 동일 제조사 중복 방지)
+        picked = []
+        used_brands = set()
+        for item in scored_supps:
+            b = item[1]
+            if b and b in used_brands and len(scored_supps) > 2:
+                continue
+            if b:
+                used_brands.add(b)
+            picked.append(item)
+            if len(picked) >= 2:
+                break
+        if len(picked) < 2:
+            for item in scored_supps:
+                if item not in picked:
+                    picked.append(item)
+                if len(picked) >= 2:
+                    break
 
         db_supps = []
-        for r in rows:
+        for _, _, reasons, r in picked:
             db_supps.append({
                 "product_id": r["product_id"],
                 "brand": r["company"],
                 "name": r["product_name"],
-                "primary_function": r["primary_function"] or "건강기능식품 기능성 원료",
+                "primary_function": r["primary_function"] or (" · ".join(reasons) if reasons else "건강기능식품 기능성 원료"),
                 "caution": r["caution"] or "특이체질 및 알레르기 체질은 성분을 확인 후 섭취하세요."
             })
 
@@ -2442,7 +3116,7 @@ def build_supplement_dosing_recommendations(
             "priority_score": cand["score"],
             "priority_tag": cand["priority_tag"],
             "nutrient": nut,
-            "is_already_taking": nut in user_registered_nutrients,
+            "is_already_taking": is_taking,
             "skin_type_rationale": cand["skin_type_rationale"],
             "custom_match_reason": cand["custom_reason"],
             "when_slot": meta["when_slot"],
@@ -2932,7 +3606,8 @@ def recommend_routine(req: RoutineRecommendRequest):
                 "name": v.name,
                 "category": v.category or "",
                 "item_type": v.item_type or "스킨케어",
-                "active_ingredients": norm_ext
+                "active_ingredients": norm_ext,
+                "raw_ingredients_text": v.raw_ingredients_text or ""
             })
             if v.product_id:
                 owned_product_ids.add(v.product_id)
@@ -2956,7 +3631,8 @@ def recommend_routine(req: RoutineRecommendRequest):
                     "name": row["product_name"],
                     "category": row["sub_category"],
                     "item_type": row["item_type"],
-                    "active_ingredients": norm_ext
+                    "active_ingredients": norm_ext,
+                    "raw_ingredients_text": raw_txt
                 })
                 owned_product_ids.add(row["product_id"])
                 if row["item_type"]:
@@ -3039,6 +3715,21 @@ def recommend_routine(req: RoutineRecommendRequest):
         elif target_skin_type == "건성":
             night_steps = [s.replace("수분크림", "고보습 세라마이드 장벽 크림") for s in night_steps]
 
+        # 진한 메이크업(makeup_val == 2) 시 저녁 루틴에 1차 클렌징 오일/밤 자동 반영
+        if makeup_val == 2:
+            if not any("클렌징 오일" in s or "클렌징 밤" in s for s in night_steps):
+                night_steps = ["클렌징 오일/밤 (1차 메이크업 세안)"] + night_steps
+            if "클렌징 오일" not in required_types:
+                required_types = ["클렌징 오일"] + required_types
+
+        env_ctx_dict = {
+            "temp": env_temp,
+            "humidity": env_hum,
+            "uv_index": env_uv,
+            "uv_max_today": env_uv_max,
+            "pm25": env_pm25
+        }
+
         missing_steps = []
         missing_step_recommendations = []
         for req_type in required_types:
@@ -3047,7 +3738,19 @@ def recommend_routine(req: RoutineRecommendRequest):
                 missing_steps.append(req_type)
                 guide = get_step_ingredient_guide(req_type, target_skin_type, target_concern, "BOTH", vanity_caution_ings)
                 recs = find_recommended_cosmetics_from_db(
-                    conn, req_type, target_skin_type, target_concern, guide["good_ingredients"], guide["avoid_ingredients"], owned_product_ids, limit=4
+                    conn=conn,
+                    step_text=req_type,
+                    skin_type=target_skin_type,
+                    concern=target_concern,
+                    good_ings=guide["good_ingredients"],
+                    avoid_ings=guide["avoid_ingredients"],
+                    owned_product_ids=owned_product_ids,
+                    limit=4,
+                    time_of_day="AM" if req_macro == "SUNCARE" else "BOTH",
+                    vanity_caution_ings=vanity_caution_ings,
+                    vanity_all_ings=mapped_ings,
+                    env_context=env_ctx_dict,
+                    makeup_val=makeup_val
                 )
                 missing_step_recommendations.append({
                     "missing_step": req_type,
@@ -3064,10 +3767,40 @@ def recommend_routine(req: RoutineRecommendRequest):
                 overused_steps.append(f"{role_kor_names[r_key]} {cnt}종 중복 (아침/저녁 분리 또는 택 1 사용 권장)")
 
         morning_detailed, am_used_keys = build_detailed_routine_steps(
-            conn, morning_steps, target_skin_type, target_concern, "AM", selected_cosmetics, vanity_caution_ings, owned_product_ids, env_summary_text
+            conn=conn,
+            step_list=morning_steps,
+            skin_type=target_skin_type,
+            concern=target_concern,
+            time_of_day="AM",
+            vanity_items=selected_cosmetics,
+            vanity_caution_ings=vanity_caution_ings,
+            owned_product_ids=owned_product_ids,
+            env_summary_text=env_summary_text,
+            vanity_all_ings=mapped_ings,
+            env_context=env_ctx_dict,
+            makeup_val=makeup_val
         )
+        # 아침 루틴 1순위 추천 제품들은 저녁 루틴 추천에서 소폭 감점하여 AM/PM 목적별 다양성 확보
+        am_top_rec_ids = {
+            st["recommended_products"][0]["product_id"]
+            for st in morning_detailed
+            if st.get("status") == "RECOMMENDED" and st.get("recommended_products")
+        }
         night_detailed, pm_used_keys = build_detailed_routine_steps(
-            conn, night_steps, target_skin_type, target_concern, "PM", selected_cosmetics, vanity_caution_ings, owned_product_ids, env_summary_text
+            conn=conn,
+            step_list=night_steps,
+            skin_type=target_skin_type,
+            concern=target_concern,
+            time_of_day="PM",
+            vanity_items=selected_cosmetics,
+            vanity_caution_ings=vanity_caution_ings,
+            owned_product_ids=owned_product_ids,
+            env_summary_text=env_summary_text,
+            vanity_all_ings=mapped_ings,
+            env_context=env_ctx_dict,
+            makeup_val=makeup_val,
+            demote_product_ids=am_top_rec_ids,
+            other_slot_used_keys=am_used_keys
         )
         all_used_keys = am_used_keys.union(pm_used_keys)
 
@@ -3225,7 +3958,8 @@ def recommend_routine(req: RoutineRecommendRequest):
             conn=conn,
             ranked_nutrient_candidates=ranked_candidates,
             user_registered_nutrients=user_taking_nutrients,
-            supplement_limit=supp_limit
+            supplement_limit=supp_limit,
+            vanity_ings=set(mapped_ings)
         )
         conn.close()
 
@@ -3233,12 +3967,13 @@ def recommend_routine(req: RoutineRecommendRequest):
         combined_avoid_ings = list(dict.fromkeys(st_profile["avoid_ings"] + concern_criteria["avoid_ings"]))
 
         matched_good_cnt = len([g for g in combined_good_ings if any(g in m or m in g for m in mapped_ings)])
-        matched_avoid_cnt = len([a for a in combined_avoid_ings if any(a.split("(")[0] in m for m in mapped_ings)])
+        vanity_raw_combined = ", ".join(sc.get("raw_ingredients_text", "") for sc in selected_cosmetics if sc.get("raw_ingredients_text"))
+        matched_avoid_cnt = len(detect_avoid_hits(vanity_raw_combined, mapped_ings, combined_avoid_ings))
 
         base_type_score = {
             "건성": 24, "지성": 23, "수부지": 25, "복합성": 24, "민감성": 22, "여드름성": 23
         }.get(target_skin_type, 24)
-        if target_skin_type in ["건성", "탄력/주름"] and style_id >= 3:
+        if (target_skin_type == "건성" or target_concern == "탄력/주름") and style_id >= 3:
             base_type_score += 2
         elif target_skin_type in ["민감성", "지성"] and style_id <= 3:
             base_type_score += 2
@@ -3252,7 +3987,12 @@ def recommend_routine(req: RoutineRecommendRequest):
         if len(supp_cross_notes) > 0 and any("높은 주의" in n for n in supp_cross_notes):
             harmony_pt = max(6, harmony_pt - 5)
 
-        lifestyle_penalty = (2 if sleep_val == 0 else 0) + (2 if alcohol_val == 2 else (1 if alcohol_val == 1 else 0)) + (2 if outdoor_val == 2 and "SUNCARE" not in owned_macro_roles else 0)
+        lifestyle_penalty = (
+            (2 if sleep_val == 0 else 0)
+            + (2 if alcohol_val == 2 else (1 if alcohol_val == 1 else 0))
+            + (2 if outdoor_val == 2 and "SUNCARE" not in owned_macro_roles else 0)
+            + (2 if makeup_val == 2 and "CLEANSING" not in owned_macro_roles else 0)
+        )
         lifestyle_pt = max(8, 15 - lifestyle_penalty)
 
         top_priority_nuts = {c["nutrient"] for c in ranked_candidates[:4]}
