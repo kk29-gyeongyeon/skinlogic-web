@@ -750,6 +750,7 @@
               </div>
 
               <div id="ocr-match-banner" class="hidden p-2.5 rounded-lg text-xs leading-relaxed"></div>
+              <div id="ocr-ml-xai-box" class="hidden p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2.5 text-xs"></div>
               <input id="ocr-matched-product-id" type="hidden" value="0" />
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -791,10 +792,16 @@
               </div>
 
               <div>
-                <div class="flex items-center justify-between mb-1">
+                <div class="flex flex-wrap items-center justify-between gap-1.5 mb-1">
                   <label class="text-[11px] font-bold text-slate-600">추출된 전성분 (직접 확인 · 수정 가능)</label>
-                  <button type="button" onclick="resetOcrFormFields()"
-                    class="text-[11px] text-slate-400 hover:text-slate-600 underline">입력 초기화</button>
+                  <div class="flex items-center gap-2">
+                    <button type="button" id="btn-ml-analyze-ocr-ing" onclick="analyzeOcrIngredientsWithMl()"
+                      class="px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold transition">
+                      🧠 전성분 ML 제형·효능 분석
+                    </button>
+                    <button type="button" onclick="resetOcrFormFields()"
+                      class="text-[11px] text-slate-400 hover:text-slate-600 underline">입력 초기화</button>
+                  </div>
                 </div>
                 <textarea id="ocr-ingredients-input" rows="2"
                   placeholder="사진 촬영 시 전성분이 자동 입력되며, 직접 수정하거나 수동으로 입력(쉼표 구분)할 수 있습니다."
@@ -914,7 +921,10 @@
         </div>
       </div>
 
-      <div class="lg:col-span-7">
+      <div class="lg:col-span-7 space-y-4">
+        <div id="vanity-feedback-learning-box"
+          class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-2xs">
+        </div>
         <div id="vanity-auto-conflict-panel"
           class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 min-h-[420px] lg:min-h-[540px] shadow-2xs">
         </div>
@@ -1397,6 +1407,70 @@
     </div>
   </div>
 
+  <!-- =================================================================== -->
+  <!-- [ML 유사 제품(Dupe) · 안전 대체품 모달] 1% 앵커 TF-IDF + SVD 임베딩     -->
+  <!-- =================================================================== -->
+  <div id="ml-similar-modal-backdrop"
+    class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
+    onclick="if(event.target===this) closeMlSimilarModal()">
+    <div class="w-full max-w-2xl bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
+      <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2 bg-gradient-to-r from-indigo-50/80 to-teal-50/70">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <span class="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-extrabold">ML 임베딩</span>
+            <h3 class="font-extrabold text-sm sm:text-base text-slate-900 truncate">유사 제품(Dupe) · 안전 대체품 찾기</h3>
+          </div>
+          <p id="ml-similar-query-summary" class="text-[11px] text-slate-600 mt-0.5 truncate">1% 경계 앵커 가중 TF-IDF + 64차원 SVD 코사인 유사도 분석</p>
+        </div>
+        <button type="button" onclick="closeMlSimilarModal()"
+          class="w-8 h-8 rounded-lg hover:bg-white/80 text-slate-500 font-bold text-sm shrink-0">✕</button>
+      </div>
+
+      <div class="p-4 sm:p-5 overflow-y-auto custom-scroll space-y-3.5 flex-1">
+        <!-- 안전 대체품 제외 필터 바 -->
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-[11px] font-extrabold text-slate-800">🛡️ 안전 대체품 필터 (체크 시 해당 성분 포함 제품 제외 후 재탐색)</span>
+            <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-800 cursor-pointer select-none">
+              <input id="ml-sim-same-role" type="checkbox" checked onchange="refreshMlSimilarProducts()"
+                class="w-3.5 h-3.5 accent-teal-600 rounded" />
+              동일 제형만 보기
+            </label>
+          </div>
+          <div class="flex flex-wrap gap-1.5 text-[11px]">
+            <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 cursor-pointer select-none font-semibold text-slate-700">
+              <input type="checkbox" value="fragrance_eo" class="ml-sim-avoid-cb w-3.5 h-3.5 accent-indigo-600" onchange="refreshMlSimilarProducts()" />
+              향료·에센셜오일 제외
+            </label>
+            <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 cursor-pointer select-none font-semibold text-slate-700">
+              <input type="checkbox" value="drying_alcohol" class="ml-sim-avoid-cb w-3.5 h-3.5 accent-indigo-600" onchange="refreshMlSimilarProducts()" />
+              건조 알코올 제외
+            </label>
+            <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 cursor-pointer select-none font-semibold text-slate-700">
+              <input type="checkbox" value="comedogenic_oil" class="ml-sim-avoid-cb w-3.5 h-3.5 accent-indigo-600" onchange="refreshMlSimilarProducts()" />
+              모공 막힘 오일 제외
+            </label>
+            <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 cursor-pointer select-none font-semibold text-slate-700">
+              <input type="checkbox" value="retinol" class="ml-sim-avoid-cb w-3.5 h-3.5 accent-indigo-600" onchange="refreshMlSimilarProducts()" />
+              레티놀 제외
+            </label>
+            <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 cursor-pointer select-none font-semibold text-slate-700">
+              <input type="checkbox" value="aha_bha" class="ml-sim-avoid-cb w-3.5 h-3.5 accent-indigo-600" onchange="refreshMlSimilarProducts()" />
+              AHA/BHA 제외
+            </label>
+            <label id="ml-sim-personal-wrap" class="hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 cursor-pointer select-none font-bold text-rose-800">
+              <input id="ml-sim-exclude-personal" type="checkbox" onchange="refreshMlSimilarProducts()" class="w-3.5 h-3.5 accent-rose-600" />
+              <span id="ml-sim-personal-label">🧠 내 학습 의심 성분 자동 제외</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="ml-similar-status-bar" class="text-[11px] text-slate-500"></div>
+        <div id="ml-similar-results-container" class="space-y-2.5"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== 자바스크립트 로직 ==================== -->
   <script>
     // 단일 서버(8000번 포트 / HTTPS 터널 / 클라우드)와 별도 로컬 정적 서버 환경 모두 자동 호환
@@ -1475,6 +1549,13 @@
     let archiveCurrentPage = 1;
     const ARCHIVE_PAGE_SIZE = 10;
 
+    // -------------------- Stage 2 ML 개인화 피드백 및 유사·대체품 상태 --------------------
+    let productFeedbackMap = {};
+    let personalFeedbackProfile = null;
+    let currentMlSimilarQuery = null;
+    let lastMlSimilarItems = [];
+    const mlCardProductCache = {};
+
     // -------------------- 모바일 웹 카메라 & OCR 전성분 크롭 자동 인식 상태 --------------------
     let cameraMediaStream = null;
     let currentCameraFacingMode = "environment";
@@ -1505,6 +1586,7 @@
       if (e.key === "Escape") {
         closeAuthModal();
         closeAccountModal();
+        closeMlSimilarModal();
       }
     });
 
@@ -1553,6 +1635,10 @@
       archiveList = [];
       archiveCurrentPage = 1;
       currentRegionKey = "수원";
+      productFeedbackMap = {};
+      personalFeedbackProfile = null;
+      currentMlSimilarQuery = null;
+      lastMlSimilarItems = [];
 
       document.getElementById("routine-concern-select").value = "수분/속건조";
       document.getElementById("routine-style-select").value = "3";
@@ -1579,6 +1665,7 @@
       renderScanSearchResultsList();
       renderSelectedSupplements();
       renderVanityBasket();
+      renderVanityFeedbackLearningBox();
       runVanityAutoConflictAnalysis();
       runTab1MultiAnalysis();
       renderAiRoutineEmptyOrResult();
@@ -1973,6 +2060,9 @@
       vanityBasket = (Array.isArray(stateObj.vanity_basket) ? stateObj.vanity_basket : []).filter(x => !isDummyProduct(x));
       archiveList = Array.isArray(stateObj.archive_list) ? stateObj.archive_list : [];
       lastRoutineApiData = stateObj.last_ai_result || null;
+      productFeedbackMap = (stateObj.product_feedback && typeof stateObj.product_feedback === "object" && !Array.isArray(stateObj.product_feedback))
+        ? stateObj.product_feedback
+        : {};
 
       if (stateObj.routine_prefs) {
         const rp = stateObj.routine_prefs;
@@ -1994,6 +2084,9 @@
 
       hasConfiguredProfile = Boolean(lastRoutineApiData || vanityBasket.length > 0 || selectedSupplements.length > 0);
       renderAllViews();
+      if (Object.keys(productFeedbackMap).length > 0) {
+        refreshPersonalFeedbackProfile(false);
+      }
     }
 
     async function syncUserStateToServer() {
@@ -2021,7 +2114,8 @@
           night_steps: editableNightSteps
         },
         last_ai_result: lastRoutineApiData,
-        archive_list: archiveList
+        archive_list: archiveList,
+        product_feedback: productFeedbackMap
       };
 
       try {
@@ -3203,6 +3297,12 @@
       const matchBanner = document.getElementById("ocr-match-banner");
       matchBanner.classList.add("hidden");
       matchBanner.innerHTML = "";
+
+      const mlBox = document.getElementById("ocr-ml-xai-box");
+      if (mlBox) {
+        mlBox.classList.add("hidden");
+        mlBox.innerHTML = "";
+      }
     }
 
     function onOcrFieldManualEdit() {
@@ -3241,6 +3341,12 @@
       formData.append("product_name", nameInput.value.trim());
       formData.append("item_type_hint", typeSelect.value);
       formData.append("action", "EXTRACT");
+      const learnedSuspects = (personalFeedbackProfile && Array.isArray(personalFeedbackProfile.suspect_ingredients))
+        ? personalFeedbackProfile.suspect_ingredients.map(s => s.ingredient).filter(Boolean)
+        : [];
+      if (learnedSuspects.length > 0) {
+        formData.append("personal_suspects_json", JSON.stringify(learnedSuspects));
+      }
 
       try {
         const res = await fetch(`${API_BASE}/api/v1/ocr/analyze-image`, {
@@ -3322,6 +3428,14 @@
           matchBanner.className = "p-2.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-xs leading-relaxed";
           matchBanner.innerHTML = `<b>✨ 전성분 OCR 추출 완료:</b> 추출된 전성분을 확인하고 브랜드·제품명을 입력(또는 수정)한 뒤 아래 <b>[확인 완료 · 분석 목록 및 DB 등록]</b>을 눌러주세요.`;
         }
+
+        renderOcrMlXaiBox(
+          data.ml_analysis || null,
+          data.ml_similar_products || [],
+          data.personal_suspect_hits || [],
+          rawIngStr,
+          prod.product_id || 0
+        );
 
         badge.textContent = "추출 결과를 확인·수정한 뒤 [확인 완료 · 분석 목록 및 DB 등록] 버튼을 눌러주세요.";
       } catch (err) {
@@ -3534,6 +3648,9 @@
               <div class="text-[11px] text-slate-500 mt-1 line-clamp-1">${p.item_type ? `[${p.item_type}] ` : ""}${(p.ingredients || []).join(", ")}</div>
             </div>
             <div class="flex items-center justify-end gap-1.5 pt-1 border-t border-slate-200/60">
+              <button onclick="openMlSimilarFromScan(${idx})" class="px-2 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100">
+                🔍 유사품
+              </button>
               <button onclick="startReplaceScanProduct(${idx})" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold text-slate-600 hover:bg-slate-100">
                 ${isReplacing ? "교체 대기중" : "🔄 교체"}
               </button>
@@ -3906,15 +4023,38 @@
       container.innerHTML = vanityBasket.map((item, idx) => {
         const isSelected = vanitySelectedFilterId === String(item.product_id);
         const isReplacing = vanityReplaceTargetIndex === idx;
+        const fbKey = getFeedbackKey(item);
+        const fbRating = (productFeedbackMap[fbKey] && productFeedbackMap[fbKey].rating) || "";
         const cls = isSelected
           ? "bg-teal-600 text-white border-teal-700"
-          : (isReplacing ? "bg-amber-50 text-amber-950 border-amber-400" : "bg-slate-50 text-slate-800 border-slate-200 hover:border-teal-300");
+          : (isReplacing ? "bg-amber-50 text-amber-950 border-amber-400" : (fbRating === "BAD" ? "bg-rose-50/70 text-slate-800 border-rose-300" : (fbRating === "GOOD" ? "bg-emerald-50/60 text-slate-800 border-emerald-300" : "bg-slate-50 text-slate-800 border-slate-200 hover:border-teal-300")));
+        const goodBtnCls = fbRating === "GOOD"
+          ? "bg-emerald-600 text-white border-emerald-700"
+          : (isSelected ? "bg-teal-700/60 text-teal-100 border-teal-500 hover:bg-emerald-600" : "bg-white text-slate-600 border-slate-200 hover:border-emerald-400 hover:text-emerald-700");
+        const badBtnCls = fbRating === "BAD"
+          ? "bg-rose-600 text-white border-rose-700"
+          : (isSelected ? "bg-teal-700/60 text-teal-100 border-teal-500 hover:bg-rose-600" : "bg-white text-slate-600 border-slate-200 hover:border-rose-400 hover:text-rose-700");
+        const simBtnCls = isSelected
+          ? "bg-teal-700/60 text-teal-50 border-teal-500 hover:bg-teal-800"
+          : "bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100";
         return `
-          <div onclick="selectVanityProductFilter('${item.product_id}')" class="flex items-center justify-between px-3 py-2.5 rounded-xl border ${cls} text-xs cursor-pointer transition min-w-0 gap-1.5">
-            <span class="truncate font-semibold">${String.fromCharCode(65 + idx)}. [${item.item_type}] ${item.brand} - ${item.name}</span>
-            <div class="flex items-center gap-1 shrink-0">
-              <button onclick="startVanityReplaceProduct(${idx}, event)" title="다른 제품으로 교체" class="${isSelected ? 'text-teal-100 hover:text-white' : 'text-slate-500 hover:text-amber-700'} text-[11px] font-bold px-1">🔄</button>
-              <button onclick="removeFromVanityBasket(${item.product_id}, event)" title="삭제" class="${isSelected ? 'text-white' : 'text-slate-400 hover:text-rose-600'} font-bold px-1">✕</button>
+          <div onclick="selectVanityProductFilter('${escapeHtml(String(item.product_id))}')" class="flex flex-col px-3 py-2.5 rounded-xl border ${cls} text-xs cursor-pointer transition min-w-0 gap-2">
+            <div class="flex items-center justify-between gap-1.5 min-w-0">
+              <span class="truncate font-semibold">${String.fromCharCode(65 + idx)}. [${escapeHtml(item.item_type || "스킨케어")}] ${escapeHtml(item.brand || "")} - ${escapeHtml(item.name || "")}</span>
+              <div class="flex items-center gap-1 shrink-0">
+                <button onclick="startVanityReplaceProduct(${idx}, event)" title="다른 제품으로 교체" class="${isSelected ? 'text-teal-100 hover:text-white' : 'text-slate-500 hover:text-amber-700'} text-[11px] font-bold px-1">🔄</button>
+                <button onclick="removeFromVanityBasket(${Number(item.product_id)}, event)" title="삭제" class="${isSelected ? 'text-white' : 'text-slate-400 hover:text-rose-600'} font-bold px-1">✕</button>
+              </div>
+            </div>
+            <div class="flex items-center justify-between gap-1 pt-1.5 border-t ${isSelected ? 'border-teal-500/60' : 'border-slate-200/70'}">
+              <div class="flex items-center gap-1">
+                <button type="button" onclick="toggleVanityProductFeedback(${idx}, 'GOOD', event)" title="내 피부에 잘 맞음 (선호 성분 학습)"
+                  class="px-2 py-0.5 rounded-lg border text-[10px] font-bold transition ${goodBtnCls}">👍 잘 맞음</button>
+                <button type="button" onclick="toggleVanityProductFeedback(${idx}, 'BAD', event)" title="따가움·트러블 발생 (의심 성분 학습)"
+                  class="px-2 py-0.5 rounded-lg border text-[10px] font-bold transition ${badBtnCls}">👎 트러블</button>
+              </div>
+              <button type="button" onclick="openMlSimilarFromVanity(${idx}, event)" title="1% 앵커 ML 유사 제품·안전 대체품 찾기"
+                class="px-2 py-0.5 rounded-lg border text-[10px] font-bold transition shrink-0 ${simBtnCls}">🔍 ${fbRating === "BAD" ? "안전 대체품" : "유사품"}</button>
             </div>
           </div>`;
       }).join("");
@@ -4145,7 +4285,8 @@
         })),
         user_supplements: selectedSupplements,
         supplement_product_ids: [],
-        extra_ingredients: vanityBasket.flatMap(p => p.active_ingredients || [])
+        extra_ingredients: vanityBasket.flatMap(p => p.active_ingredients || []),
+        product_feedback: Object.values(productFeedbackMap)
       };
 
       try {
@@ -4247,22 +4388,30 @@
         recsListHtml = `
           <div class="space-y-1.5">
             <div class="text-[11px] font-bold text-sky-800">${recHeader}</div>
-            ${recs.map((recItem, rIdx) => `
+            ${recs.map((recItem, rIdx) => {
+              const cacheKey = `rec_${timeSlot}_${idx}_${rIdx}`;
+              mlCardProductCache[cacheKey] = recItem;
+              return `
               <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/90 text-xs space-y-1">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <span class="inline-block px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-extrabold mr-1">${rIdx + 1}순위 · ${recItem.fit_score || 90}%</span>
-                    <span class="font-bold text-slate-900 break-words">[${recItem.brand}] ${recItem.name}</span>
+                    <span class="font-bold text-slate-900 break-words">[${escapeHtml(recItem.brand || "")}] ${escapeHtml(recItem.name || "")}</span>
                   </div>
-                  <button onclick='addToVanityBasket(${JSON.stringify(recItem).replace(/'/g, "&apos;")})' class="shrink-0 px-2 py-0.5 rounded bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white border border-teal-200 text-[10px] font-bold transition">
-                    + 담기
-                  </button>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" onclick="openMlSimilarFromCache('${cacheKey}')" title="유사 제품·안전 대체품 보기" class="px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 text-[10px] font-bold transition">
+                      🔍
+                    </button>
+                    <button onclick='addToVanityBasket(${JSON.stringify(recItem).replace(/'/g, "&apos;")})' class="px-2 py-0.5 rounded bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white border border-teal-200 text-[10px] font-bold transition">
+                      + 담기
+                    </button>
+                  </div>
                 </div>
                 <div class="text-[11px] text-teal-800 font-medium leading-snug">
-                  💡 <b>추천 이유:</b> ${recItem.recommend_reason || "피부 유형 및 유효성분 적합"}
+                  💡 <b>추천 이유:</b> ${escapeHtml(recItem.recommend_reason || "피부 유형 및 유효성분 적합")}
                 </div>
-              </div>
-            `).join("")}
+              </div>`;
+            }).join("")}
           </div>`;
       }
 
@@ -4319,6 +4468,18 @@
       }).join("");
 
       const envRationaleItems = Array.isArray(envRef.rationale_items) ? envRef.rationale_items : [];
+      const mlPers = data.ml_personalization || {};
+      const mlPersBannerHtml = mlPers.has_feedback ? `
+        <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-extrabold text-indigo-900">🧠 내 피부 반응 베이지안 ML 학습 반영됨 (👍 ${mlPers.good_count || 0} · 👎 ${mlPers.bad_count || 0})</span>
+            <span class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold">개인화 순위 실시간 재정렬</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5 text-[11px]">
+            ${(mlPers.suspect_ingredients || []).slice(0, 4).map(s => `<span class="px-2 py-0.5 rounded-lg bg-rose-100 text-rose-800 font-bold">⚠️ 의심 감점: ${escapeHtml(s.ingredient)} (${s.risk_pct}%)</span>`).join("")}
+            ${(mlPers.preferred_ingredients || []).slice(0, 3).map(p => `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 font-bold">✨ 선호 가산: ${escapeHtml(p.ingredient)}</span>`).join("")}
+          </div>
+        </div>` : "";
       const envBannerHtml = `
         <div class="p-3 rounded-xl ${envRef.is_available ? 'bg-sky-50/70 border border-sky-200' : 'bg-slate-50 border border-slate-200'} text-xs space-y-1.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -4447,6 +4608,7 @@
         </div>
 
         ${envBannerHtml}
+        ${mlPersBannerHtml}
 
         <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
           <div class="text-xs font-extrabold text-slate-800 mb-1">항목별 적합도 점수</div>
@@ -4689,6 +4851,554 @@
       renderArchiveList();
       renderHomeDashboard();
       syncUserStateToServer();
+    }
+
+    // =========================================================================
+    // [STAGE 2 ML: 1% 앵커 XAI 제형·효능 분석 · 유사/안전 대체품 모달 · 베이지안 피드백]
+    // =========================================================================
+    function getFeedbackKey(prod) {
+      if (!prod) return "";
+      const pid = Number(prod.product_id || prod.id || 0);
+      if (pid > 0) return `pid_${pid}`;
+      return `key_${normalizeProductKey(prod.brand || "", prod.name || "")}`;
+    }
+
+    async function toggleVanityProductFeedback(idx, rating, event) {
+      if (event) event.stopPropagation();
+      const item = vanityBasket[idx];
+      if (!item) return;
+      const key = getFeedbackKey(item);
+      const cur = productFeedbackMap[key];
+
+      if (cur && cur.rating === rating) {
+        delete productFeedbackMap[key];
+        showGlobalToast(`[${item.brand}] ${item.name} 피부 반응 표시를 해제했습니다.`, "slate");
+      } else {
+        productFeedbackMap[key] = {
+          product_id: Number(item.product_id || 0),
+          brand: item.brand || "",
+          name: `[${item.brand || ""}] ${item.name || ""}`.trim(),
+          rating: rating,
+          raw_ingredients_text: item.raw_ingredients_text || "",
+          active_ingredients: item.active_ingredients || []
+        };
+        showGlobalToast(
+          rating === "BAD"
+            ? `👎 [${item.name}] 트러블 반응 기록 — 베이지안 ML이 의심 성분을 재계산합니다.`
+            : `👍 [${item.name}] 잘 맞음 기록 — 선호 성분 프로필을 업데이트합니다.`,
+          rating === "BAD" ? "amber" : "teal"
+        );
+      }
+
+      renderVanityBasket();
+      await refreshPersonalFeedbackProfile(Boolean(lastRoutineApiData));
+      syncUserStateToServer();
+    }
+
+    async function clearAllProductFeedback() {
+      productFeedbackMap = {};
+      personalFeedbackProfile = null;
+      renderVanityBasket();
+      renderVanityFeedbackLearningBox();
+      if (lastRoutineApiData) runTab2AiRoutine();
+      syncUserStateToServer();
+      showGlobalToast("피부 반응 피드백 기록을 모두 초기화했습니다.", "slate");
+    }
+
+    async function refreshPersonalFeedbackProfile(triggerRoutineRefresh = false) {
+      const items = Object.values(productFeedbackMap || {});
+      if (items.length === 0) {
+        personalFeedbackProfile = null;
+        renderVanityFeedbackLearningBox();
+        if (triggerRoutineRefresh && lastRoutineApiData) runTab2AiRoutine();
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/api/v1/ml/feedback-profile`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ feedback_items: items })
+        });
+        const data = await res.json();
+        if (res.ok && data.status === "success") {
+          personalFeedbackProfile = data;
+          renderVanityFeedbackLearningBox();
+          if (triggerRoutineRefresh && lastRoutineApiData) {
+            runTab2AiRoutine();
+          }
+        }
+      } catch (e) {
+        renderVanityFeedbackLearningBox();
+      }
+    }
+
+    function renderVanityFeedbackLearningBox() {
+      const box = document.getElementById("vanity-feedback-learning-box");
+      if (!box) return;
+
+      const fbEntries = Object.values(productFeedbackMap || {});
+      const prof = personalFeedbackProfile;
+
+      if (fbEntries.length === 0 || !prof || !prof.has_feedback) {
+        box.innerHTML = `
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div class="space-y-0.5">
+              <div class="flex items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">베이지안 ML</span>
+                <span class="font-extrabold text-slate-900">내 피부 반응 개인화 학습</span>
+              </div>
+              <p class="text-[11px] text-slate-500 leading-relaxed">
+                좌측 보유 화장품 카드에서 <b>👍 잘 맞음</b> · <b>👎 트러블</b>을 남기면, 공통 의심 성분을 실시간 추출해 <b>AI 루틴 추천</b>과 <b>라벨 스캔 경고</b>에 자동 반영합니다.
+              </p>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[10px] font-bold shrink-0 self-start sm:self-center">피드백 대기 중</span>
+          </div>`;
+        return;
+      }
+
+      const suspects = prof.suspect_ingredients || [];
+      const prefs = prof.preferred_ingredients || [];
+
+      const suspectHtml = suspects.length > 0
+        ? suspects.map(s => `
+            <div class="p-2 rounded-lg bg-white border border-rose-200/80 space-y-1">
+              <div class="flex items-center justify-between gap-1.5">
+                <div class="flex items-center gap-1 min-w-0">
+                  <span class="font-bold text-rose-900 truncate">${escapeHtml(s.ingredient)}</span>
+                  ${s.is_major_in_bad ? `<span class="px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 text-[9px] font-extrabold shrink-0">주성분&gt;1%</span>` : ""}
+                </div>
+                <span class="text-[10px] font-extrabold text-rose-700 shrink-0">의심 ${s.risk_pct}%</span>
+              </div>
+              <div class="w-full h-1.5 rounded-full bg-rose-100 overflow-hidden">
+                <div class="h-full bg-rose-500 rounded-full" style="width:${Math.min(100, s.risk_pct || 0)}%"></div>
+              </div>
+              <div class="text-[10px] text-slate-500 truncate">👎 ${s.bad_count}개 · 👍 ${s.good_count}개 ${(s.bad_products && s.bad_products.length) ? `(${escapeHtml(s.bad_products.slice(0, 2).join(", "))})` : ""}</div>
+            </div>`).join("")
+        : `<div class="text-[11px] text-slate-400 py-2">👎 트러블 표시 제품이 없거나 뚜렷한 공통 의심 성분이 발견되지 않았습니다.</div>`;
+
+      const prefHtml = prefs.length > 0
+        ? `<div class="flex flex-wrap gap-1.5">
+            ${prefs.map(p => `
+              <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-[11px] font-bold text-emerald-900">
+                ✨ ${escapeHtml(p.ingredient)} <span class="text-[10px] text-emerald-600">${p.affinity_pct}%</span>
+              </span>`).join("")}
+          </div>`
+        : `<div class="text-[11px] text-slate-400 py-1">👍 잘 맞음 제품을 표시하면 선호 성분이 자동으로 학습됩니다.</div>`;
+
+      box.innerHTML = `
+        <div class="space-y-3 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-extrabold">베이지안 ML 활성</span>
+              <span class="font-extrabold text-slate-900">내 피부 반응 학습 대시보드</span>
+              <span class="text-[11px] text-slate-500">(👍 ${prof.good_count || 0} · 👎 ${prof.bad_count || 0})</span>
+            </div>
+            <button type="button" onclick="clearAllProductFeedback()"
+              class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 text-[10px] font-bold transition">
+              피드백 초기화
+            </button>
+          </div>
+          <p class="text-[11px] text-indigo-800 bg-indigo-50/70 border border-indigo-100 rounded-lg px-2.5 py-1.5 font-medium">
+            ${escapeHtml(prof.summary || "개인 학습 프로필이 AI 루틴 추천과 라벨 스캔 경고에 실시간 반영 중입니다.")}
+          </p>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div class="p-3 rounded-xl bg-rose-50/50 border border-rose-200/80 space-y-2">
+              <div class="text-[11px] font-extrabold text-rose-900">⚠️ 개인 자극 의심 성분 TOP ${suspects.length}</div>
+              <div class="space-y-1.5">${suspectHtml}</div>
+            </div>
+            <div class="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200/80 space-y-2">
+              <div class="text-[11px] font-extrabold text-emerald-900">✨ 내 피부 선호 성분 TOP ${prefs.length}</div>
+              ${prefHtml}
+              <div class="pt-1 text-[10px] text-emerald-800/80 leading-relaxed">
+                • 의심 성분 포함 제품은 AI 루틴 추천에서 자동 감점되고, 라벨 스캔 시 즉시 경고가 표시됩니다.
+              </div>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    async function analyzeOcrIngredientsWithMl() {
+      const ingText = (document.getElementById("ocr-ingredients-input").value || "").trim();
+      const matchedPid = parseInt(document.getElementById("ocr-matched-product-id").value || "0", 10);
+      const btn = document.getElementById("btn-ml-analyze-ocr-ing");
+      const typeSelect = document.getElementById("ocr-type-select");
+
+      if (ingText.length < 4) {
+        alert("분석할 전성분을 입력하거나 먼저 라벨 사진을 스캔해 주세요.");
+        return;
+      }
+
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ ML 분석 중...";
+      }
+
+      try {
+        const [clsRes, simRes] = await Promise.all([
+          fetch(`${API_BASE}/api/v1/ml/classify-ingredients`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ raw_ingredients_text: ingText })
+          }),
+          fetch(`${API_BASE}/api/v1/ml/similar-products`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              product_id: matchedPid > 0 ? matchedPid : null,
+              raw_ingredients_text: ingText,
+              same_role_only: true,
+              top_k: 3
+            })
+          })
+        ]);
+
+        const clsData = await clsRes.json();
+        const simData = simRes.ok ? await simRes.json() : { items: [] };
+
+        if (clsRes.ok && clsData.available) {
+          if (typeSelect && typeSelect.value === "AUTO" && clsData.recommended_item_type) {
+            const exists = Array.from(typeSelect.options).some(o => o.value === clsData.recommended_item_type);
+            if (exists) typeSelect.value = clsData.recommended_item_type;
+          }
+
+          const normIngLower = ingText.toLowerCase().replace(/\s+/g, "");
+          const suspectHits = (personalFeedbackProfile && Array.isArray(personalFeedbackProfile.suspect_ingredients))
+            ? personalFeedbackProfile.suspect_ingredients
+                .map(s => s.ingredient)
+                .filter(sp => sp && normIngLower.includes(String(sp).toLowerCase().replace(/\s+/g, "")))
+            : [];
+
+          renderOcrMlXaiBox(clsData, simData.items || [], suspectHits, ingText, matchedPid);
+        } else {
+          alert(clsData.message || "전성분 ML 분석에 실패했습니다.");
+        }
+      } catch (err) {
+        alert("ML 분석 요청 중 네트워크 오류가 발생했습니다.");
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "🧠 전성분 ML 제형·효능 분석";
+        }
+      }
+    }
+
+    function renderOcrMlXaiBox(mlAnalysis, mlSimilar, suspectHits, rawIngStr, productId) {
+      const box = document.getElementById("ocr-ml-xai-box");
+      if (!box) return;
+
+      if (!mlAnalysis || !mlAnalysis.available) {
+        box.classList.add("hidden");
+        box.innerHTML = "";
+        return;
+      }
+
+      const top3 = mlAnalysis.top3_probabilities || [];
+      const contribs = mlAnalysis.contributing_ingredients || [];
+      const onePct = mlAnalysis.one_pct_analysis || {};
+      const effList = (mlAnalysis.efficacy_profile || []).slice(0, 3);
+      const simList = Array.isArray(mlSimilar) ? mlSimilar.slice(0, 2) : [];
+
+      const suspectBannerHtml = (suspectHits && suspectHits.length > 0) ? `
+        <div class="p-2.5 rounded-lg bg-rose-50 border border-rose-300 text-rose-900 space-y-1">
+          <div class="font-extrabold text-[11px]">🚨 내 피부 반응 학습 의심 성분 감지!</div>
+          <div class="text-[11px] leading-relaxed">
+            이전에 👎 트러블을 기록한 의심 성분 <b>${escapeHtml(suspectHits.join(", "))}</b>이(가) 포함되어 있습니다.
+            아래 <b>[유사·안전 대체품 찾기]</b>로 해당 성분이 빠진 대체 제품을 확인해 보세요.
+          </div>
+        </div>` : "";
+
+      const top3Html = top3.map((t, i) => `
+        <div class="space-y-0.5">
+          <div class="flex items-center justify-between text-[11px]">
+            <span class="${i === 0 ? 'font-extrabold text-indigo-950' : 'text-slate-600'}">${escapeHtml(t.label)}</span>
+            <span class="${i === 0 ? 'font-extrabold text-indigo-700' : 'text-slate-500'}">${t.prob_pct}%</span>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-white/90 overflow-hidden">
+            <div class="h-full ${i === 0 ? 'bg-indigo-600' : 'bg-indigo-300'} rounded-full" style="width:${Math.min(100, t.prob_pct || 0)}%"></div>
+          </div>
+        </div>`).join("");
+
+      const contribHtml = contribs.length > 0
+        ? contribs.map(c => `
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-indigo-200 text-[10px] font-bold text-indigo-900">
+              ${escapeHtml(c.ingredient)}
+              <span class="text-[9px] font-semibold ${c.tier && c.tier.includes('주성분') ? 'text-teal-700' : 'text-slate-400'}">${escapeHtml(c.tier || "")}</span>
+            </span>`).join("")
+        : `<span class="text-[11px] text-slate-400">전성분 구조 피처 기반 판별</span>`;
+
+      const effHtml = effList.map(e => `
+        <div class="flex items-center justify-between gap-2 text-[11px]">
+          <span class="font-semibold text-slate-700 truncate">${escapeHtml(e.concern)}</span>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <div class="w-16 h-1.5 rounded-full bg-white overflow-hidden">
+              <div class="h-full bg-teal-500 rounded-full" style="width:${Math.min(100, e.score_pct || 0)}%"></div>
+            </div>
+            <span class="font-bold text-teal-800 w-8 text-right">${e.score_pct}%</span>
+          </div>
+        </div>`).join("");
+
+      const simPreviewHtml = simList.length > 0 ? `
+        <div class="pt-2 border-t border-indigo-200/70 space-y-1">
+          <div class="text-[10px] font-extrabold text-indigo-900">🔎 1% 앵커 임베딩 유사 제품 미리보기</div>
+          ${simList.map(sp => `
+            <div class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white/90 border border-indigo-100 text-[11px]">
+              <span class="truncate font-semibold text-slate-800">[${escapeHtml(sp.brand)}] ${escapeHtml(sp.name)}</span>
+              <span class="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 text-[10px] font-extrabold shrink-0">유사도 ${sp.similarity_pct}%</span>
+            </div>`).join("")}
+        </div>` : "";
+
+      box.innerHTML = `
+        ${suspectBannerHtml}
+        <div class="flex flex-wrap items-center justify-between gap-1.5">
+          <div class="flex items-center gap-1.5">
+            <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-extrabold">ML XAI 추론</span>
+            <span class="font-extrabold text-indigo-950">예측 제형: ${escapeHtml(mlAnalysis.predicted_role_label)} (${mlAnalysis.confidence_pct}%)</span>
+          </div>
+          <span class="text-[10px] font-bold text-indigo-700">1% 앵커: ${escapeHtml(onePct.anchor_ingredient || "전체 주성분")} (주성분 ${onePct.major_count || 0} · 미량 ${onePct.trace_count || 0})</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="p-2.5 rounded-lg bg-white/70 border border-indigo-100 space-y-1.5">
+            <div class="text-[10px] font-extrabold text-slate-600">📊 6대 제형 예측 확률 (Top-3)</div>
+            ${top3Html}
+          </div>
+          <div class="p-2.5 rounded-lg bg-white/70 border border-indigo-100 space-y-1.5">
+            <div class="text-[10px] font-extrabold text-slate-600">✨ 7대 피부 효능 프로파일 (Top-3)</div>
+            ${effHtml || '<div class="text-[11px] text-slate-400">효능 정보 계산 중</div>'}
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <div class="text-[10px] font-extrabold text-indigo-900">🧬 판단 근거 핵심 성분 (XAI 선형 기여도)</div>
+          <div class="flex flex-wrap gap-1">${contribHtml}</div>
+        </div>
+
+        ${simPreviewHtml}
+
+        <button type="button" onclick="openMlSimilarFromOcr(${suspectHits && suspectHits.length > 0 ? 'true' : 'false'})"
+          class="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] transition shadow-2xs">
+          🔍 1% 앵커 ML 유사 제품(Dupe) · 안전 대체품 전체 보기
+        </button>`;
+      box.classList.remove("hidden");
+    }
+
+    function openMlSimilarFromOcr(autoSafeMode = false) {
+      const pid = parseInt(document.getElementById("ocr-matched-product-id").value || "0", 10);
+      const rawText = (document.getElementById("ocr-ingredients-input").value || "").trim();
+      const brand = (document.getElementById("ocr-brand-input").value || "").trim();
+      const name = (document.getElementById("ocr-name-input").value || "").trim();
+      openMlSimilarModal({
+        product_id: pid > 0 ? pid : null,
+        raw_ingredients_text: rawText,
+        title: name ? `[${brand || "스캔"}] ${name}` : "스캔·입력 전성분 기반 분석"
+      }, autoSafeMode);
+    }
+
+    function openMlSimilarFromVanity(idx, event) {
+      if (event) event.stopPropagation();
+      const item = vanityBasket[idx];
+      if (!item) return;
+      const fbKey = getFeedbackKey(item);
+      const isBad = Boolean(productFeedbackMap[fbKey] && productFeedbackMap[fbKey].rating === "BAD");
+      openMlSimilarModal({
+        product_id: Number(item.product_id || 0) > 0 ? Number(item.product_id) : null,
+        raw_ingredients_text: item.raw_ingredients_text || (item.active_ingredients || []).join(", "),
+        title: `[${item.brand || ""}] ${item.name || ""}`
+      }, isBad);
+    }
+
+    function openMlSimilarFromScan(idx) {
+      const p = scanProductList[idx];
+      if (!p) return;
+      const pidNum = Number(p.id || p.product_id || 0);
+      openMlSimilarModal({
+        product_id: pidNum > 0 ? pidNum : null,
+        raw_ingredients_text: p.raw_ingredients_text || (p.ingredients || []).join(", "),
+        title: p.name || "선택 제품"
+      }, false);
+    }
+
+    function openMlSimilarFromCache(cacheKey) {
+      const item = mlCardProductCache[cacheKey];
+      if (!item) return;
+      openMlSimilarModal({
+        product_id: Number(item.product_id || 0) > 0 ? Number(item.product_id) : null,
+        raw_ingredients_text: item.raw_ingredients_text || (item.active_ingredients || []).join(", "),
+        title: `[${item.brand || ""}] ${item.name || ""}`
+      }, false);
+    }
+
+    function openMlSimilarModal(queryObj, autoSafeMode = false) {
+      currentMlSimilarQuery = queryObj;
+      const modal = document.getElementById("ml-similar-modal-backdrop");
+      const summaryEl = document.getElementById("ml-similar-query-summary");
+      const sameRoleCb = document.getElementById("ml-sim-same-role");
+      const personalWrap = document.getElementById("ml-sim-personal-wrap");
+      const personalCb = document.getElementById("ml-sim-exclude-personal");
+      const personalLabel = document.getElementById("ml-sim-personal-label");
+
+      if (summaryEl) {
+        summaryEl.textContent = `기준 제품: ${queryObj.title || "전성분 분석"}`;
+      }
+      if (sameRoleCb) sameRoleCb.checked = true;
+
+      document.querySelectorAll(".ml-sim-avoid-cb").forEach(cb => {
+        cb.checked = Boolean(autoSafeMode && cb.value === "fragrance_eo");
+      });
+
+      const suspects = (personalFeedbackProfile && Array.isArray(personalFeedbackProfile.suspect_ingredients))
+        ? personalFeedbackProfile.suspect_ingredients.map(s => s.ingredient).filter(Boolean)
+        : [];
+      if (personalWrap && personalCb && personalLabel) {
+        if (suspects.length > 0) {
+          personalWrap.classList.remove("hidden");
+          personalLabel.textContent = `🧠 내 의심 성분 제외 (${suspects.slice(0, 3).join(", ")}${suspects.length > 3 ? " 외" : ""})`;
+          personalCb.checked = Boolean(autoSafeMode);
+        } else {
+          personalWrap.classList.add("hidden");
+          personalCb.checked = false;
+        }
+      }
+
+      if (modal) modal.classList.remove("hidden");
+      refreshMlSimilarProducts();
+    }
+
+    function closeMlSimilarModal() {
+      const modal = document.getElementById("ml-similar-modal-backdrop");
+      if (modal) modal.classList.add("hidden");
+    }
+
+    async function refreshMlSimilarProducts() {
+      if (!currentMlSimilarQuery) return;
+      const statusBar = document.getElementById("ml-similar-status-bar");
+      const listEl = document.getElementById("ml-similar-results-container");
+      const summaryEl = document.getElementById("ml-similar-query-summary");
+
+      const sameRoleOnly = Boolean(document.getElementById("ml-sim-same-role")?.checked);
+      const excludeAvoidKeys = Array.from(document.querySelectorAll(".ml-sim-avoid-cb:checked")).map(cb => cb.value);
+      const excludePersonal = Boolean(document.getElementById("ml-sim-exclude-personal")?.checked);
+      const excludeCustom = excludePersonal && personalFeedbackProfile && Array.isArray(personalFeedbackProfile.suspect_ingredients)
+        ? personalFeedbackProfile.suspect_ingredients.slice(0, 5).map(s => s.ingredient)
+        : [];
+
+      if (statusBar) statusBar.textContent = "⏳ 1% 경계 앵커 TF-IDF + 64차원 SVD 임베딩으로 유사도를 계산 중입니다...";
+      if (listEl) listEl.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">유사 제품 탐색 중...</div>`;
+
+      try {
+        const res = await fetch(`${API_BASE}/api/v1/ml/similar-products`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            product_id: currentMlSimilarQuery.product_id || null,
+            raw_ingredients_text: currentMlSimilarQuery.raw_ingredients_text || "",
+            same_role_only: sameRoleOnly,
+            exclude_avoid_keys: excludeAvoidKeys,
+            exclude_custom_ingredients: excludeCustom,
+            top_k: 5
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || data.status !== "success") {
+          if (statusBar) statusBar.textContent = data.message || "유사 제품을 찾을 수 없습니다.";
+          if (listEl) listEl.innerHTML = `<div class="p-4 text-center text-xs text-rose-500">${escapeHtml(data.message || "조회 오류")}</div>`;
+          return;
+        }
+
+        const qMeta = data.query || {};
+        if (summaryEl) {
+          summaryEl.textContent = `기준: ${currentMlSimilarQuery.title || qMeta.name || "전성분"} · 제형: ${qMeta.role_label || "-"} · 1% 앵커: ${qMeta.anchor_ingredient || "전체 주성분"}`;
+        }
+
+        lastMlSimilarItems = data.items || [];
+        const isSafe = data.mode === "SAFE_ALTERNATIVE";
+        if (statusBar) {
+          statusBar.innerHTML = isSafe
+            ? `<span class="text-teal-800 font-bold">🛡️ 안전 대체품 모드:</span> 선택 기피 성분 포함 후보 <b>${data.filtered_out_count || 0}종</b>을 자동 제외하고 가장 유사한 <b>${lastMlSimilarItems.length}종</b>을 찾았습니다.`
+            : `<span class="text-indigo-800 font-bold">🔎 Dupe 유사도 모드:</span> 1% 앵커 가중치 기반 전성분 구조가 가장 유사한 <b>${lastMlSimilarItems.length}종</b>입니다.`;
+        }
+
+        if (lastMlSimilarItems.length === 0) {
+          listEl.innerHTML = `<div class="p-6 text-center text-xs text-slate-500 bg-slate-50 rounded-xl">선택한 제외 필터 조건을 모두 만족하는 동일 제형 제품이 부족합니다. 상단의 <b>[동일 제형만 보기]</b>를 해제하거나 필터를 줄여 보세요.</div>`;
+          return;
+        }
+
+        listEl.innerHTML = lastMlSimilarItems.map((it, idx) => `
+          <div class="p-3.5 rounded-xl bg-white border border-slate-200 hover:border-indigo-300 transition space-y-2 text-xs">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 mb-0.5">
+                  <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-extrabold">TOP ${it.rank}</span>
+                  <span class="px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-extrabold">종합 유사도 ${it.similarity_pct}%</span>
+                  ${it.safe_verified ? `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">✓ 안전 필터 통과</span>` : ""}
+                </div>
+                <div class="font-extrabold text-slate-900 break-words">[${escapeHtml(it.brand)}] ${escapeHtml(it.name)}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(it.item_type)} · TF-IDF ${it.tfidf_sim_pct}% + SVD 잠재 ${it.svd_latent_sim_pct}%</div>
+              </div>
+              <div class="flex flex-col sm:flex-row gap-1 shrink-0">
+                <button type="button" onclick="addMlSimilarItemToVanity(${idx})"
+                  class="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white border border-teal-200 text-[10px] font-bold transition">
+                  + 화장대
+                </button>
+                <button type="button" onclick="addMlSimilarItemToScan(${idx})"
+                  class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-800 text-slate-700 hover:text-white text-[10px] font-bold transition">
+                  + 스캔 비교
+                </button>
+              </div>
+            </div>
+
+            <div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+              <div class="h-full bg-gradient-to-r from-indigo-500 to-teal-500 rounded-full" style="width:${Math.min(100, it.similarity_pct || 0)}%"></div>
+            </div>
+
+            <div class="space-y-1 text-[11px]">
+              <div class="text-slate-700">
+                <b class="text-teal-800">• 공통 핵심 성분 (${it.shared_count || 0}종 일치):</b>
+                ${escapeHtml((it.shared_major_ingredients || []).join(", ") || "주요 보습·기제 성분 유사")}
+              </div>
+              ${isSafe && it.removed_ingredients_sample && it.removed_ingredients_sample.length > 0 ? `
+                <div class="text-emerald-800">
+                  <b>• 원 제품 대비 제외·변경 성분:</b> ${escapeHtml(it.removed_ingredients_sample.join(", "))}
+                </div>` : ""}
+            </div>
+          </div>`).join("");
+      } catch (err) {
+        if (statusBar) statusBar.textContent = "서버 연결 오류가 발생했습니다.";
+        if (listEl) listEl.innerHTML = `<div class="p-4 text-center text-xs text-rose-500">네트워크 연결을 확인해 주세요.</div>`;
+      }
+    }
+
+    function addMlSimilarItemToVanity(itemIdx) {
+      const it = lastMlSimilarItems[itemIdx];
+      if (!it) return;
+      const added = addToVanityBasket({
+        product_id: it.product_id,
+        brand: it.brand,
+        name: it.name,
+        category: it.category || "Skincare",
+        item_type: it.item_type || "스킨케어",
+        active_ingredients: it.active_ingredients || [],
+        raw_ingredients_text: it.raw_ingredients_text || ""
+      }, -1);
+      showGlobalToast(
+        added ? `[${it.brand}] ${it.name}을(를) 내 화장대에 추가했습니다.` : `[${it.brand}] ${it.name}은(는) 이미 화장대에 있습니다.`,
+        "teal"
+      );
+    }
+
+    function addMlSimilarItemToScan(itemIdx) {
+      const it = lastMlSimilarItems[itemIdx];
+      if (!it) return;
+      addOrReplaceScanProduct({
+        id: String(it.product_id),
+        brand: it.brand,
+        name: `[${it.brand}] ${it.name}`,
+        item_type: it.item_type || "스킨케어",
+        ingredients: it.active_ingredients || [],
+        raw_ingredients_text: it.raw_ingredients_text || ""
+      }, -1);
+      showGlobalToast(`[${it.brand}] ${it.name}을(를) 라벨 스캔 비교 목록에 추가했습니다.`, "teal");
     }
   </script>
 </body>

@@ -61,6 +61,14 @@ except ImportError as ocr_imp_err:
     def process_label_image(img_path):
         return ["정제수", "부틸렌글라이콜", "글리세린", "나이아신아마이드", "판테놀", "병풀추출물", "히알루론산"]
 
+try:
+    from ml_engine import SkinLogicMLEngine
+    HAS_ML_ENGINE = True
+except Exception as ml_imp_err:
+    print(f"⚠️ ml_engine 로드 실패 ({ml_imp_err}): ML 고급 기능 비활성화")
+    SkinLogicMLEngine = None
+    HAS_ML_ENGINE = False
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 VOLUME_DIR = "/app/data"
 
@@ -891,7 +899,8 @@ DEFAULT_USER_STATE = {
         "night_steps": []
     },
     "last_ai_result": None,
-    "archive_list": []
+    "archive_list": [],
+    "product_feedback": {}
 }
 
 def cleanup_test_dummy_data():
@@ -964,6 +973,18 @@ def init_user_tables():
     conn.close()
 
 ai_package: Dict[str, Any] = {}
+_ml_engine_instance: Optional[Any] = None
+_ml_engine_lock = threading.Lock()
+
+def get_ml_engine() -> Optional[Any]:
+    global _ml_engine_instance
+    if not HAS_ML_ENGINE or SkinLogicMLEngine is None:
+        return None
+    if _ml_engine_instance is None:
+        with _ml_engine_lock:
+            if _ml_engine_instance is None:
+                _ml_engine_instance = SkinLogicMLEngine(DB_PATH)
+    return _ml_engine_instance
 
 @app.on_event("startup")
 def on_startup():
@@ -976,6 +997,9 @@ def on_startup():
         print(f"🤖 AI Routine Model 로드 완료 ({ai_package.get('model_name')}, 정확도: {ai_package.get('accuracy')*100:.2f}%)")
     else:
         print("⚠️ 'routine_model.pkl'을 찾을 수 없습니다. 기본 룰셋 모드로 구동됩니다.")
+    eng = get_ml_engine()
+    if eng and eng.is_ready:
+        print(f"🧠 Stage2 ML Engine 로드 완료 (화장품 {len(eng.catalog)}종, 어휘 {len(eng.idx_to_vocab)}종, SVD {eng.cv_metrics.get('svd_dimensions')}차원)")
 
 def get_or_create_user_state(conn: sqlite3.Connection, user_id: int) -> Dict[str, Any]:
     cur = conn.cursor()
@@ -1447,6 +1471,7 @@ class UserStateSaveRequest(BaseModel):
     custom_routine: Dict[str, Any] = Field(default_factory=dict)
     last_ai_result: Optional[Dict[str, Any]] = None
     archive_list: List[Dict[str, Any]] = Field(default_factory=list)
+    product_feedback: Dict[str, Any] = Field(default_factory=dict)
 
 @app.put("/api/v1/user/state", summary="회원별 작업 상태 실시간 DB 영구 저장 (user_id별 격리)")
 def save_user_state(req: UserStateSaveRequest, request: Request, authorization: Optional[str] = Header(None)):
@@ -1467,7 +1492,8 @@ def save_user_state(req: UserStateSaveRequest, request: Request, authorization: 
         "routine_prefs": req.routine_prefs,
         "custom_routine": req.custom_routine,
         "last_ai_result": req.last_ai_result,
-        "archive_list": req.archive_list
+        "archive_list": req.archive_list,
+        "product_feedback": req.product_feedback or {}
     }
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cur = conn.cursor()
@@ -2497,7 +2523,9 @@ def find_recommended_cosmetics_from_db(
     vanity_all_ings: Optional[List[str]] = None,
     env_context: Optional[Dict[str, Any]] = None,
     makeup_val: int = 1,
-    demote_product_ids: Optional[set] = None
+    demote_product_ids: Optional[set] = None,
+    personal_penalty_map: Optional[Dict[str, float]] = None,
+    personal_boost_map: Optional[Dict[str, float]] = None
 ) -> List[Dict[str, Any]]:
     sub_cat, target_macro, target_sub, type_keywords, std_type = map_step_to_db_filter(step_text)
     st_info = SKIN_TYPE_PROFILES.get(skin_type, SKIN_TYPE_PROFILES["수부지"])
@@ -2642,6 +2670,30 @@ def find_recommended_cosmetics_from_db(
         # AM에 이미 1순위로 추천된 제품과 PM 추천 목적별 다양화
         if r["product_id"] in demote_ids:
             score -= 14.0
+
+        # 7-1) 사용자 피부 반응(👍/👎) 베이지안 개인화 학습 가중치 실시간 반영
+        personal_suspect_hits: List[str] = []
+        personal_boost_hit = False
+        if personal_penalty_map or personal_boost_map:
+            cand_ord_toks = parse_ordered_ingredients(raw_txt)
+            if personal_penalty_map:
+                for p_tok, p_val in personal_penalty_map.items():
+                    if any(p_tok == t or (len(p_tok) >= 3 and p_tok in t) for t in cand_ord_toks):
+                        score -= float(p_val)
+                        personal_suspect_hits.append(p_tok)
+                        if len(personal_suspect_hits) >= 2:
+                            break
+            if personal_boost_map and not personal_suspect_hits:
+                b_sum = 0.0
+                for b_tok, b_val in personal_boost_map.items():
+                    if any(b_tok == t or (len(b_tok) >= 3 and b_tok in t) for t in cand_ord_toks):
+                        b_sum += float(b_val)
+                if b_sum > 0:
+                    score += min(10.0, b_sum)
+                    personal_boost_hit = True
+                    context_tags.append("개인 피부 반응 학습 선호 성분")
+        if personal_suspect_hits:
+            conflict_notes = list(conflict_notes) + [f"개인 반응 의심 성분({personal_suspect_hits[0]}) 주의"]
 
         # 8) 변별력 있는 실제 점수 연동 fit_score (감점·상극이 정직하게 반영되며 99점 포화 방지)
         raw_fit = round(54.0 + (score * 0.50) - (10.0 if conflict_notes else 0.0))
@@ -2831,7 +2883,9 @@ def build_detailed_routine_steps(
     env_context: Optional[Dict[str, Any]] = None,
     makeup_val: int = 1,
     demote_product_ids: Optional[set] = None,
-    other_slot_used_keys: Optional[set] = None
+    other_slot_used_keys: Optional[set] = None,
+    personal_penalty_map: Optional[Dict[str, float]] = None,
+    personal_boost_map: Optional[Dict[str, float]] = None
 ) -> Tuple[List[Dict[str, Any]], set]:
     detailed_steps = []
     used_vanity_keys = set()
@@ -2870,7 +2924,9 @@ def build_detailed_routine_steps(
             vanity_all_ings=vanity_all_ings,
             env_context=env_context,
             makeup_val=makeup_val,
-            demote_product_ids=demote_product_ids
+            demote_product_ids=demote_product_ids,
+            personal_penalty_map=personal_penalty_map,
+            personal_boost_map=personal_boost_map
         )
 
         time_kor = "아침(AM) 방어" if time_of_day == "AM" else "저녁(PM) 집중 회복"
@@ -3524,6 +3580,7 @@ class RoutineRecommendRequest(BaseModel):
     user_supplements: List[Dict[str, Any]] = Field(default_factory=list, description="사용자가 등록한 복용 영양제 객체 목록")
     supplement_product_ids: List[int] = Field(default_factory=list)
     extra_ingredients: List[str] = Field(default_factory=list)
+    product_feedback: List[Dict[str, Any]] = Field(default_factory=list, description="사용자 제품별 피부 반응(GOOD/BAD) 피드백 목록")
 
 @app.post("/api/v1/routine/recommend", summary="통합 AI 루틴 & 이너뷰티 추천 (복수 제품 추천 + 영양제 1~4개 우선순위)")
 def recommend_routine(req: RoutineRecommendRequest):
@@ -3730,6 +3787,16 @@ def recommend_routine(req: RoutineRecommendRequest):
             "pm25": env_pm25
         }
 
+        # 사용자 피부 반응(👍/👎) 베이지안 개인화 학습 프로필 계산 -> 추천 랭킹에 실시간 반영
+        ml_eng = get_ml_engine()
+        ml_personalization = (
+            ml_eng.compute_personal_feedback_profile(req.product_feedback or [])
+            if (ml_eng and ml_eng.is_ready)
+            else {"has_feedback": False, "suspect_ingredients": [], "preferred_ingredients": [], "penalty_map": {}, "boost_map": {}, "summary": ""}
+        )
+        p_penalty_map = ml_personalization.get("penalty_map") or {}
+        p_boost_map = ml_personalization.get("boost_map") or {}
+
         missing_steps = []
         missing_step_recommendations = []
         for req_type in required_types:
@@ -3750,7 +3817,9 @@ def recommend_routine(req: RoutineRecommendRequest):
                     vanity_caution_ings=vanity_caution_ings,
                     vanity_all_ings=mapped_ings,
                     env_context=env_ctx_dict,
-                    makeup_val=makeup_val
+                    makeup_val=makeup_val,
+                    personal_penalty_map=p_penalty_map,
+                    personal_boost_map=p_boost_map
                 )
                 missing_step_recommendations.append({
                     "missing_step": req_type,
@@ -3778,7 +3847,9 @@ def recommend_routine(req: RoutineRecommendRequest):
             env_summary_text=env_summary_text,
             vanity_all_ings=mapped_ings,
             env_context=env_ctx_dict,
-            makeup_val=makeup_val
+            makeup_val=makeup_val,
+            personal_penalty_map=p_penalty_map,
+            personal_boost_map=p_boost_map
         )
         # 아침 루틴 1순위 추천 제품들은 저녁 루틴 추천에서 소폭 감점하여 AM/PM 목적별 다양성 확보
         am_top_rec_ids = {
@@ -3800,7 +3871,9 @@ def recommend_routine(req: RoutineRecommendRequest):
             env_context=env_ctx_dict,
             makeup_val=makeup_val,
             demote_product_ids=am_top_rec_ids,
-            other_slot_used_keys=am_used_keys
+            other_slot_used_keys=am_used_keys,
+            personal_penalty_map=p_penalty_map,
+            personal_boost_map=p_boost_map
         )
         all_used_keys = am_used_keys.union(pm_used_keys)
 
@@ -4084,6 +4157,14 @@ def recommend_routine(req: RoutineRecommendRequest):
                 "recommended_nutrients": [d["nutrient"] for d in detailed_supplements],
                 "detailed_supplements": detailed_supplements,
                 "reason": f"선택하신 [{target_skin_type}] 피부 유형, [{target_concern}] 고민, 5대 생활패턴 및 현재 복용 중인 영양제({len(user_supp_cards)}종)를 통합 분석해 중복 없이 상위 {len(detailed_supplements)}종을 우선순위 추천했습니다."
+            },
+            "ml_personalization": {
+                "has_feedback": ml_personalization.get("has_feedback", False),
+                "good_count": ml_personalization.get("good_count", 0),
+                "bad_count": ml_personalization.get("bad_count", 0),
+                "suspect_ingredients": ml_personalization.get("suspect_ingredients", []),
+                "preferred_ingredients": ml_personalization.get("preferred_ingredients", []),
+                "summary": ml_personalization.get("summary", "")
             }
         }
 
@@ -4413,12 +4494,13 @@ def extract_and_match_cosmetic_from_ocr(
         "name": extracted_name,
         "sub_category": sub_cat,
         "item_type": resolved_item_type,
+        "item_type_explicit": bool(extracted_item_type),
         "raw_ingredients_text": raw_ing_text,
         "active_ingredients": std_ings
     }
 
 
-@app.post("/api/v1/ocr/analyze-image", summary="라벨 사진 OCR 비동기 자동 인식, DB 대조 및 확인/수동 등록")
+@app.post("/api/v1/ocr/analyze-image", summary="라벨 사진 OCR 비동기 자동 인식, ML 전성분 제형 추론, DB 대조 및 확인/수동 등록")
 async def analyze_label_image(
     file: Optional[UploadFile] = File(None),
     brand: Optional[str] = Form(""),
@@ -4426,7 +4508,8 @@ async def analyze_label_image(
     item_type_hint: Optional[str] = Form("AUTO"),
     action: Optional[str] = Form("AUTO"),
     raw_ingredients_override: Optional[str] = Form(""),
-    matched_product_id: Optional[int] = Form(0)
+    matched_product_id: Optional[int] = Form(0),
+    personal_suspects_json: Optional[str] = Form("")
 ):
     act_mode = (action or "AUTO").strip().upper()
     conn = get_db()
@@ -4596,6 +4679,49 @@ async def analyze_label_image(
 
     if act_mode == "EXTRACT":
         conn.close()
+        ml_eng = get_ml_engine()
+        ml_analysis = (
+            ml_eng.predict_role_from_ingredients(extracted_info["raw_ingredients_text"])
+            if (ml_eng and ml_eng.is_ready and extracted_info["raw_ingredients_text"])
+            else {"available": False}
+        )
+        # DB 미매칭 신제품이고 제형 힌트·제품명 제형 키워드가 명시되지 않았을 때 ML 전성분 제형 추론 결과를 자동 적용
+        if (
+            not extracted_info["db_matched"]
+            and (item_type_hint or "AUTO") == "AUTO"
+            and not extracted_info.get("item_type_explicit")
+            and ml_analysis.get("available")
+            and ml_analysis.get("recommended_item_type")
+        ):
+            extracted_info["item_type"] = ml_analysis["recommended_item_type"]
+            extracted_info["sub_category"] = ml_analysis.get("recommended_sub_category", extracted_info["sub_category"])
+
+        ml_similar = []
+        if ml_eng and ml_eng.is_ready and extracted_info["raw_ingredients_text"]:
+            sim_res = ml_eng.find_similar_products(
+                product_id=extracted_info["product_id"] if extracted_info["db_matched"] else None,
+                raw_ingredients_text=extracted_info["raw_ingredients_text"],
+                same_role_only=True,
+                target_role=ml_analysis.get("predicted_role") if ml_analysis.get("available") else None,
+                top_k=3
+            )
+            ml_similar = sim_res.get("items", [])
+
+        # 개인 피부 반응 학습 의심 성분이 스캔 전성분에 포함되었는지 즉시 경고 체크
+        personal_suspect_hits = []
+        if personal_suspects_json:
+            try:
+                suspect_list = json.loads(personal_suspects_json)
+                if isinstance(suspect_list, list):
+                    scanned_ord = parse_ordered_ingredients(extracted_info["raw_ingredients_text"])
+                    for sp in suspect_list:
+                        sp_name = str(sp.get("ingredient") if isinstance(sp, dict) else sp).strip()
+                        sp_l = sp_name.lower()
+                        if len(sp_l) >= 2 and any(sp_l == t or (len(sp_l) >= 3 and sp_l in t) for t in scanned_ord):
+                            personal_suspect_hits.append(sp_name)
+            except Exception:
+                pass
+
         time_info = classify_product_time_slot(
             extracted_info["item_type"],
             extracted_info["active_ingredients"],
@@ -4611,7 +4737,11 @@ async def analyze_label_image(
             "message": (
                 f"기존 DB에서 일치하는 제품([{extracted_info['brand']}] {extracted_info['name']})을 찾아 정보를 불러왔습니다."
                 if extracted_info["db_matched"]
-                else f"전성분 {len(raw_ings)}종을 추출 및 자동 교정했습니다. 브랜드·제품명을 확인(또는 입력)한 뒤 등록해 주세요."
+                else (
+                    f"전성분 {len(raw_ings)}종 추출 완료! ML 모델이 전성분 패턴으로 [{ml_analysis.get('predicted_role_label')}] ({ml_analysis.get('confidence_pct')}%) 제형을 자동 추론했습니다."
+                    if ml_analysis.get("available")
+                    else f"전성분 {len(raw_ings)}종을 추출 및 자동 교정했습니다. 브랜드·제품명을 확인(또는 입력)한 뒤 등록해 주세요."
+                )
             ),
             "product": {
                 "product_id": extracted_info["product_id"],
@@ -4627,7 +4757,10 @@ async def analyze_label_image(
             },
             "filename": safe_orig_name,
             "raw_ingredients": raw_ings,
-            "matched_active_ingredients": extracted_info["active_ingredients"]
+            "matched_active_ingredients": extracted_info["active_ingredients"],
+            "ml_analysis": ml_analysis,
+            "ml_similar_products": ml_similar,
+            "personal_suspect_hits": list(dict.fromkeys(personal_suspect_hits))
         }
 
     if extracted_info["db_matched"] and extracted_info["product_id"] > 0:
@@ -4686,3 +4819,72 @@ async def analyze_label_image(
         "raw_ingredients": raw_ings,
         "matched_active_ingredients": extracted_info["active_ingredients"]
     }
+
+
+# ==============================================================================
+# [8] Stage 2 머신러닝 전용 API (1% 앵커 임베딩 Dupe/안전 대체품 · 전성분 제형 추론 · 베이지안 피드백 학습)
+# ==============================================================================
+class SimilarProductsRequest(BaseModel):
+    product_id: Optional[int] = None
+    raw_ingredients_text: Optional[str] = ""
+    same_role_only: bool = True
+    target_role: Optional[str] = None
+    exclude_avoid_keys: List[str] = Field(default_factory=list, description="fragrance_eo, drying_alcohol, comedogenic_oil, retinol, aha_bha, essential_oil")
+    exclude_custom_ingredients: List[str] = Field(default_factory=list, description="사용자 개인 제외 성분")
+    top_k: int = Field(5, ge=1, le=12)
+
+class ClassifyIngredientsRequest(BaseModel):
+    raw_ingredients_text: str = Field(..., min_length=2)
+
+class FeedbackProfileRequest(BaseModel):
+    feedback_items: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+@app.get("/api/v1/ml/model-info", summary="Stage 2 ML 엔진 구조 및 학습 메타데이터 조회")
+def get_ml_model_info():
+    eng = get_ml_engine()
+    if not eng or not eng.is_ready:
+        return JSONResponse(status_code=503, content={"status": "error", "message": "ML 엔진이 준비되지 않았습니다."})
+    return {
+        "status": "success",
+        "architecture": "Hybrid AI (Rule Safety Engine + 1%-Anchor ML Embedding/Classifier + Bayesian Online Feedback)",
+        "weighting_strategy": "1% 경계 앵커(카보머·방부제·킬레이트제 등) + 완만한 고원 가중치(Soft Plateau) + 명시 농도(%/ppm) 보정",
+        "metrics": eng.cv_metrics
+    }
+
+
+@app.post("/api/v1/ml/similar-products", summary="1% 앵커 TF-IDF+SVD 임베딩 기반 유사 제품(Dupe) 및 안전 대체품 ML 추천")
+def find_ml_similar_products(req: SimilarProductsRequest):
+    eng = get_ml_engine()
+    if not eng or not eng.is_ready:
+        return JSONResponse(status_code=503, content={"status": "error", "message": "ML 엔진이 준비되지 않았습니다."})
+    res = eng.find_similar_products(
+        product_id=req.product_id,
+        raw_ingredients_text=req.raw_ingredients_text or "",
+        same_role_only=req.same_role_only,
+        target_role=req.target_role,
+        exclude_avoid_keys=req.exclude_avoid_keys,
+        exclude_custom_ingredients=req.exclude_custom_ingredients,
+        top_k=req.top_k
+    )
+    if res.get("status") == "error":
+        return JSONResponse(status_code=400, content=res)
+    return res
+
+
+@app.post("/api/v1/ml/classify-ingredients", summary="전성분 텍스트 전용 6대 제형·7대 효능 ML 추론 및 XAI 기여 성분 분석")
+def classify_ingredients_ml(req: ClassifyIngredientsRequest):
+    eng = get_ml_engine()
+    if not eng or not eng.is_ready:
+        return JSONResponse(status_code=503, content={"status": "error", "message": "ML 엔진이 준비되지 않았습니다."})
+    pred = eng.predict_role_from_ingredients(req.raw_ingredients_text)
+    return {"status": "success", **pred}
+
+
+@app.post("/api/v1/ml/feedback-profile", summary="사용자 피부 반응(👍/👎) 베이지안 로그-오즈비 개인 의심·선호 성분 실시간 학습")
+def compute_ml_feedback_profile(req: FeedbackProfileRequest):
+    eng = get_ml_engine()
+    if not eng or not eng.is_ready:
+        return JSONResponse(status_code=503, content={"status": "error", "message": "ML 엔진이 준비되지 않았습니다."})
+    prof = eng.compute_personal_feedback_profile(req.feedback_items)
+    return {"status": "success", **prof}
